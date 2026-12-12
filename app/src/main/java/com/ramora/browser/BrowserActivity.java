@@ -1117,12 +1117,14 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             {"Авиабилеты", "https://www.google.com/travel/flights"}, {"Путешествия", "https://www.google.com/travel/"},
             {"Покупки", "https://shopping.google.com/"}, {"Meet", "https://meet.google.com/"},
             {"Поиск", "https://www.google.com/"}, {"Академия", "https://scholar.google.com/"},
-            {"VK", "https://vk.com/"}, {"RuTube", "https://rutube.ru/"},
-            {"Ozon", "https://www.ozon.ru/"}, {"Wildberries", "https://www.wildberries.ru/"},
-            {"Госуслуги", "https://www.gosuslugi.ru/"}, {"2ГИС", "https://2gis.ru/"},
-            {"Почта Mail", "https://mail.ru/"}, {"Авито", "https://www.avito.ru/"},
+            {"Яндекс Афиша", "https://afisha.yandex.ru/"}, {"Яндекс Диск", "https://disk.yandex.ru/"},
+            {"Доставка", "https://dostavka.yandex.ru/"}, {"Яндекс Маркет", "https://market.yandex.ru/"},
             {"Кинопоиск", "https://www.kinopoisk.ru/"}, {"Яндекс Карты", "https://yandex.ru/maps/"},
-            {"Дзен", "https://dzen.ru/"}, {"Туту", "https://www.tutu.ru/"}
+            {"Яндекс Музыка", "https://music.yandex.ru/"}, {"Недвижимость", "https://realty.yandex.ru/"},
+            {"Помощь рядом", "https://help.yandex.ru/"}, {"Яндекс Почта", "https://mail.yandex.ru/"},
+            {"Практикум", "https://practicum.yandex.ru/"}, {"Путешествия", "https://travel.yandex.ru/"},
+            {"Такси", "https://taxi.yandex.ru/"}, {"Телепрограмма", "https://tv.yandex.ru/"},
+            {"Исполнители", "https://uslugi.yandex.ru/"}
         };
         for (int i = 0; i < services.length; i += 4) {
             LinearLayout line = row();
@@ -1369,7 +1371,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showAbout() {
-        new RamoraDialog(this, theme).setTitle("RAMora")
+        new RamoraDialog(this, theme).setTitle("RAMora 1.0 · Бета 1")
                 .setMessage("Android-браузер на движке Mozilla GeckoView. Интерфейс, видеофон, заметки, настройки и выбор ИИ-сервисов разработаны для RAMora. Сервисы Google и ИИ открываются на официальных сайтах; вход выполняется в них.")
                 .setNegativeButton("Закрыть", null)
                 .setPositiveButton("Исходный код", (dialog, which) -> openSite("https://github.com/RipIDX/RAMora", true)).show();
