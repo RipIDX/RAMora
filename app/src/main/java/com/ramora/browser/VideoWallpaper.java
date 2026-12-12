@@ -46,7 +46,7 @@ final class VideoWallpaper extends TextureView implements TextureView.SurfaceTex
     void setCrop(float x, float y, float scale) {
         offsetX = Math.max(-1f, Math.min(1f, x));
         offsetY = Math.max(-1f, Math.min(1f, y));
-        zoom = Math.max(1f, Math.min(2f, scale));
+        zoom = Math.max(1f, Math.min(4f, scale));
         if (player != null) crop(player);
     }
 

@@ -122,6 +122,10 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private boolean showHome = true;
     private boolean aiHistoryOpen;
     private Runnable suggestionsTask;
+    private CropEditor cropEditor;
+    private final ArrayList<View> dockViews = new ArrayList<>();
+    private int activeDock;
+    private int selectedAi;
     private int aiCompanyFilter = -1;
     private PromptDelegate.FilePrompt filePrompt;
     private GeckoResult<PromptDelegate.PromptResponse> fileResult;
@@ -134,6 +138,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         appearance = new BrowserAppearance(this);
         int themeIndex = preferences.getInt("theme", 0);
         theme = BrowserAppearance.THEMES[Math.max(0, Math.min(themeIndex, BrowserAppearance.THEMES.length - 1))];
+        if (preferences.contains("customColor")) theme = BrowserAppearance.customTheme(preferences.getInt("customColor", theme.accent()));
         customIcon = appearance.customIcon();
         getWindow().setStatusBarColor(theme.base());
         getWindow().setNavigationBarColor(theme.base());
@@ -167,6 +172,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void handleIntent(Intent intent) {
+        if ("com.ramora.NOTES".equals(intent.getAction())) { showLibrary(true); return; }
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && BrowserEngine.isWebUrl(intent.getDataString())) {
             openSite(intent.getDataString(), true);
         }
@@ -245,8 +251,8 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void buildHome() {
         wallpaperPhoto = new ImageView(this);
-        wallpaperPhoto.setImageResource(R.drawable.aurora);
-        wallpaperPhoto.setColorFilter(theme.accent(), android.graphics.PorterDuff.Mode.MULTIPLY);
+        wallpaperPhoto.setImageDrawable(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{theme.base(), theme.stroke(), theme.panel()}));
         wallpaperPhoto.setScaleType(ImageView.ScaleType.CENTER_CROP);
         wallpaperPhoto.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         wallpaperPhoto.setVisibility(showAurora ? View.VISIBLE : View.INVISIBLE);
@@ -328,6 +334,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void loadSearchSuggestions(String query, LinearLayout list) {
+        if (!preferences.getBoolean("suggestions", true)) return;
         new Thread(() -> {
             try {
                 String encoded = URLEncoder.encode(query, StandardCharsets.UTF_8);
@@ -420,7 +427,17 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private TextView addNav(String icon, String caption, Runnable action, boolean accent) {
-        return addDockItem(navigation, icon, caption, action, accent);
+        int index = dockViews.size();
+        TextView label = addDockItem(navigation, icon, caption, () -> { selectDock(index); action.run(); }, false);
+        dockViews.add(navigation.getChildAt(index));
+        selectDock(activeDock);
+        return label;
+    }
+
+    private void selectDock(int index) {
+        activeDock = index;
+        for (int i = 0; i < dockViews.size(); i++) dockViews.get(i).setBackground(
+                clickBackground(i == index ? theme.tile() : Color.TRANSPARENT, 16, i == index ? theme.stroke() : 0));
     }
 
     private TextView addDockItem(LinearLayout dock, String icon, String caption,
@@ -576,6 +593,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void goHome() {
+        selectDock(0);
         closeOverlay();
         clearFocus();
         if (fullScreen) fullScreen(false);
@@ -590,7 +608,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         home.animate().cancel();
         home.setAlpha(0f);
         home.setTranslationY(dp(12));
-        home.animate().alpha(1f).translationY(0).setDuration(220).start();
+        home.animate().alpha(1f).translationY(0).setDuration(preferences.getBoolean("animations", true) ? 220 : 0).start();
         if (homeTabs.getParent() != null) renderHomeTabs();
         updateControls();
         updateVideo();
@@ -665,9 +683,47 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showAiDrawer() {
+        showAiScreen();
+    }
+
+    private void showAiScreen() {
+        closeOverlay(); clearFocus(); selectDock(2);
+        overlay.setVisibility(View.VISIBLE); overlay.setBackgroundColor(theme.base()); overlay.setOnClickListener(null);
+        LinearLayout screen = column(); screen.setPadding(dp(18), dp(12), dp(18), dp(12));
+        overlay.addView(screen, frame(-1, -1, Gravity.TOP));
+        LinearLayout header = row();
+        header.addView(iconButton("history", "История ИИ", theme.accent(), this::showAiHistory), linear(48, 48));
+        header.addView(label("Чат", 18, PAPER, true), new LinearLayout.LayoutParams(0, dp(48), 1));
+        header.addView(iconButton("home", "Главная", theme.accent(), this::goHome), linear(48, 48));
+        screen.addView(header, linear(-1, 50));
+        View spacer = new View(this); screen.addView(spacer, new LinearLayout.LayoutParams(-1, 0, 1));
+        screen.addView(label("Привет!\nЧем помочь сегодня?", 30, PAPER, false), linear(-1, -2));
+        addSpace(screen, 22);
+        screen.addView(chip("note", "Помоги составить план на неделю", () -> openAi(selectedAi)), linear(-1, 48));
+        addSpace(screen, 10);
+        screen.addView(chip("ai", "Объясни сложную тему простыми словами", () -> openAi(selectedAi)), linear(-1, 48));
+        screen.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout composer = column(); composer.setPadding(dp(12), dp(12), dp(12), dp(12));
+        composer.setBackground(shape(theme.tile(), 24, theme.stroke()));
+        composer.addView(label("Войдите в сервис для отправки сообщения", 13, MUTED, false));
+        addSpace(composer, 12);
+        addAction(composer, "ai", "Модель · " + PROVIDERS[selectedAi].name(), this::showAiProviders);
+        addAction(composer, "profile", "Войти и открыть чат", () -> openAi(selectedAi));
+        screen.addView(composer, linear(-1, -2));
+        LinearLayout dock = row();
+        addDockItem(dock, "home", "Главная", this::goHome, false);
+        addDockItem(dock, "tabs", "Вкладки", this::showTabs, false);
+        addDockItem(dock, "ai", "ИИ", this::showAiScreen, true);
+        addDockItem(dock, "history", "История", () -> showLibrary(false), false);
+        addDockItem(dock, "profile", "Профиль", this::showProfile, false);
+        screen.addView(dock, linear(-1, 66));
+        animateIn(overlay);
+    }
+
+    private void showAiProviders() {
         LinearLayout panel = showPanel("ИИ", true);
         panel.addView(label("Привет! Чем помочь сегодня?", 25, PAPER, true), linear(-1, 70));
-        panel.addView(label("Выберите модель. Для чата используйте вход в её официальный аккаунт.", 13, MUTED, false), linear(-1, -2));
+        panel.addView(label("Выберите сервис. Доступные вашему аккаунту модели, рассуждение и лимиты отображаются в его официальном чате после входа.", 13, MUTED, false), linear(-1, -2));
         addSpace(panel, 10);
         LinearLayout prompt = row();
         prompt.setBackground(shape(theme.tile(), 17, theme.stroke()));
@@ -688,7 +744,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         filter.setSelection(aiCompanyFilter + 1);
         filter.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                if (aiCompanyFilter != position - 1) { aiCompanyFilter = position - 1; showAiDrawer(); }
+                if (aiCompanyFilter != position - 1) { aiCompanyFilter = position - 1; showAiProviders(); }
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
@@ -721,10 +777,8 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             LinearLayout features = row();
             features.addView(chip("profile", "Войти и открыть чат", () -> openAi(index)), linear(-2, 34));
             features.addView(chip("tools", "Фишки", () -> showProviderFeatures(index)), linear(-2, 34));
-            if (index == 0 || index == 1 || index == 3 || index == 4 || index == 5)
-                features.addView(chip("ai", "Размышление", () -> toast("Включите размышление на сайте выбранной модели")), linear(-2, 34));
             option.addView(features, linear(-1, 38));
-            makeButton(choice, provider.name(), () -> openAi(index));
+            makeButton(choice, provider.name(), () -> { selectedAi = index; showAiScreen(); });
             panel.addView(option, linear(-1, 88));
             addSpace(panel, 8);
         }
@@ -765,6 +819,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void animateIn(View view) {
+        if (!preferences.getBoolean("animations", true)) return;
         view.setAlpha(0f); view.setScaleX(.98f); view.setScaleY(.98f);
         view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start();
     }
@@ -925,6 +980,20 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void editNote(BrowserShelf.Note note) {
+        if (note == null) {
+            EditText title = new EditText(this); title.setHint("Название заметки");
+            AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Как назвать заметку?").setView(title)
+                    .setNegativeButton("Отмена", null).setPositiveButton("Продолжить", null).create();
+            dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String value = title.getText().toString().trim();
+                if (value.isEmpty()) { title.setError("Введите название"); return; }
+                dialog.dismiss(); editNamedNote(null, value);
+            })); dialog.show(); return;
+        }
+        editNamedNote(note, note.text().split("\n", 2)[0]);
+    }
+
+    private void editNamedNote(BrowserShelf.Note note, String noteTitle) {
         clearFocus();
         closeOverlay();
         overlay.setBackgroundColor(theme.base());
@@ -935,7 +1004,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         overlay.addView(editor, frame(-1, -1, Gravity.TOP));
         LinearLayout header = row();
         header.addView(iconButton("back", "К заметкам", theme.accent(), () -> showLibrary(true)), linear(48, 48));
-        header.addView(label(note == null ? "Новая заметка" : "Редактор заметки", 22, PAPER, true), new LinearLayout.LayoutParams(0, dp(48), 1));
+        header.addView(label(noteTitle, 22, PAPER, true), new LinearLayout.LayoutParams(0, dp(48), 1));
         editor.addView(header, linear(-1, 52));
         addSpace(editor, 18);
         EditText text = new EditText(this);
@@ -948,12 +1017,32 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         text.setBackground(shape(theme.panel(), 20, theme.stroke()));
         text.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(12000)});
         text.setHint("Текст заметки");
-        if (note != null) text.setText(note.text());
+        if (note != null) { String[] parts = note.text().split("\n", 2); if (parts.length > 1) text.setText(parts[1]); }
         editor.addView(text, new LinearLayout.LayoutParams(-1, 0, 1));
         addSpace(editor, 14);
+        final long[] reminder = {0};
+        addAction(editor, "history", "Напомнить в определённое время", () -> {
+            new AlertDialog.Builder(this).setTitle("Формат времени")
+                    .setItems(new String[]{"24 часа", "12 часов · AM / PM"}, (dialog, format) -> {
+                        java.util.Calendar calendar = java.util.Calendar.getInstance();
+                        new android.app.DatePickerDialog(this, (picker, year, month, day) -> {
+                            calendar.set(year, month, day);
+                            new android.app.TimePickerDialog(this, (clock, hour, minute) -> {
+                                calendar.set(java.util.Calendar.HOUR_OF_DAY, hour); calendar.set(java.util.Calendar.MINUTE, minute);
+                                calendar.set(java.util.Calendar.SECOND, 0);
+                                if (calendar.getTimeInMillis() <= System.currentTimeMillis()) { toast("Выберите время в будущем"); return; }
+                                reminder[0] = calendar.getTimeInMillis();
+                                if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 77);
+                                toast("Напоминание будет добавлено при сохранении");
+                            }, calendar.get(java.util.Calendar.HOUR_OF_DAY), calendar.get(java.util.Calendar.MINUTE), format == 0).show();
+                        }, calendar.get(java.util.Calendar.YEAR), calendar.get(java.util.Calendar.MONTH), calendar.get(java.util.Calendar.DAY_OF_MONTH)).show();
+                    }).show();
+        });
         addAction(editor, "note", "Сохранить заметку", () -> {
                     String value = text.getText().toString().trim();
-                    if (!value.isEmpty()) shelf.saveNote(note, value);
+                    shelf.saveNote(note, noteTitle + "\n" + value);
+                    if (reminder[0] > 0) NoteReminder.schedule(this, noteTitle, reminder[0]);
                     showLibrary(true);
                 });
     }
@@ -1114,9 +1203,12 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         LinearLayout panel = showPanel("Настройки", false);
         addAction(panel, "shield", "Cookie и данные сайтов", this::showCookieSettings);
         addAction(panel, "video", "Кастомизация", this::showCustomization);
-        addAction(panel, "tabs", "Вкладки", this::showTabs);
-        addAction(panel, "history", "История браузера", () -> showLibrary(false));
-        addAction(panel, "note", "Заметки", () -> showLibrary(true));
+        addAction(panel, "search", preferences.getBoolean("suggestions", true) ? "Подсказки поиска · вкл" : "Подсказки поиска · выкл", () -> {
+            preferences.edit().putBoolean("suggestions", !preferences.getBoolean("suggestions", true)).apply(); showSettings();
+        });
+        addAction(panel, "video", preferences.getBoolean("animations", true) ? "Анимации · вкл" : "Анимации · выкл", () -> {
+            preferences.edit().putBoolean("animations", !preferences.getBoolean("animations", true)).apply(); showSettings();
+        });
         addAction(panel, "tools", "Утилиты", this::showTools);
     }
 
@@ -1320,6 +1412,32 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void chooseTheme() {
+        LinearLayout panel = showPanel("Свой цвет", false);
+        float[] hsv = new float[3];
+        Color.colorToHSV(theme.accent(), hsv);
+        View sample = new View(this);
+        sample.setBackgroundColor(theme.accent());
+        panel.addView(sample, linear(-1, 90));
+        SeekBar hue = cropSlider(panel, "Цвет", Math.round(hsv[0] / 3.6f));
+        SeekBar saturation = cropSlider(panel, "Насыщенность", Math.round(hsv[1] * 100));
+        SeekBar brightness = cropSlider(panel, "Яркость", Math.round(hsv[2] * 100));
+        SeekBar.OnSeekBarChangeListener changed = new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                sample.setBackgroundColor(Color.HSVToColor(new float[]{hue.getProgress() * 3.6f, saturation.getProgress() / 100f, brightness.getProgress() / 100f}));
+            }
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+        };
+        hue.setOnSeekBarChangeListener(changed); saturation.setOnSeekBarChangeListener(changed); brightness.setOnSeekBarChangeListener(changed);
+        addAction(panel, "convert", "Применить цвет", () -> {
+            int color = Color.HSVToColor(new float[]{hue.getProgress() * 3.6f, saturation.getProgress() / 100f, Math.max(.25f, brightness.getProgress() / 100f)});
+            preferences.edit().putInt("customColor", color).putBoolean("aurora", true).apply();
+            reopenCustomization = true; recreate();
+        });
+        addAction(panel, "convert", "Готовые цвета", this::choosePresetTheme);
+    }
+
+    private void choosePresetTheme() {
         String[] names = new String[BrowserAppearance.THEMES.length];
         int checked = 0;
         for (int i = 0; i < names.length; i++) {
@@ -1333,7 +1451,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
                     BrowserAppearance.Theme selectedTheme = BrowserAppearance.THEMES[choice];
                     if (theme == selectedTheme) return;
                     appearance.selectLauncherTheme(selectedTheme);
-                    preferences.edit().putInt("theme", choice).apply();
+                    preferences.edit().remove("customColor").putInt("theme", choice).apply();
                     reopenCustomization = true;
                     recreate();
                 }).setNegativeButton("Отмена", null).show();
@@ -1405,6 +1523,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             }
         });
         if (videoUri != null) {
+            addAction(panel, "video", "Изменить кадрирование", () -> showVideoCrop(videoUri));
             addAction(panel, "close", "Убрать видеофон", () -> {
                 saveVideo(null);
                 showWallpaperSettings();
@@ -1421,7 +1540,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         overlay.setOnClickListener(view -> closeOverlay());
         overlay.setVisibility(View.VISIBLE);
         overlay.setAlpha(0f);
-        overlay.animate().alpha(1f).setDuration(160).start();
+        overlay.animate().alpha(1f).setDuration(preferences.getBoolean("animations", true) ? 160 : 0).start();
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(side);
         scroll.setBackground(shape(theme.panel(), 24, theme.stroke()));
@@ -1620,24 +1739,22 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showVideoCrop(Uri uri) {
-        LinearLayout panel = showPanel("Обрезка видео", false);
-        panel.addView(label("Подгоните кадр для экрана", 16, PAPER, true));
-        VideoView preview = new VideoView(this);
-        preview.setVideoURI(uri);
-        preview.setOnPreparedListener(player -> { player.setLooping(true); player.setVolume(0, 0); preview.start(); });
-        panel.addView(preview, linear(-1, 250));
-        SeekBar horizontal = cropSlider(panel, "Горизонтально", 50);
-        SeekBar vertical = cropSlider(panel, "Вертикально", 50);
-        SeekBar scale = cropSlider(panel, "Увеличение", 0);
+        closeOverlay();
+        overlay.setBackgroundColor(theme.base()); overlay.setOnClickListener(null); overlay.setVisibility(View.VISIBLE);
+        LinearLayout panel = column(); overlay.addView(panel, frame(-1, -1, Gravity.TOP));
+        panel.addView(label("Обрезка · двигайте и увеличивайте двумя пальцами", 15, PAPER, true), linear(-1, 55));
+        CropEditor preview = new CropEditor(this, uri);
+        cropEditor = preview;
+        panel.addView(preview, new LinearLayout.LayoutParams(-1, 0, 1));
         addAction(panel, "video", "Применить видеофон", () -> {
-            preferences.edit().putFloat("videoX", (horizontal.getProgress() - 50) / 50f)
-                    .putFloat("videoY", (vertical.getProgress() - 50) / 50f)
-                    .putFloat("videoZoom", 1 + scale.getProgress() / 100f).apply();
+            preferences.edit().putFloat("videoX", preview.x)
+                    .putFloat("videoY", preview.y)
+                    .putFloat("videoZoom", preview.zoom).apply();
             video.setCrop(preferences.getFloat("videoX", 0), preferences.getFloat("videoY", 0), preferences.getFloat("videoZoom", 1));
-            preview.stopPlayback();
             saveVideo(uri);
             goHome();
         });
+        addAction(panel, "back", "Отмена", this::showWallpaperSettings);
     }
 
     private SeekBar cropSlider(LinearLayout panel, String title, int value) {

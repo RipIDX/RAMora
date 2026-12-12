@@ -43,6 +43,17 @@ final class BrowserAppearance {
     };
 
     private static final String SHORTCUT_ID = "ramora_custom";
+    static Theme customTheme(int color) {
+        float[] hsv = new float[3];
+        android.graphics.Color.colorToHSV(color, hsv);
+        int accent = android.graphics.Color.HSVToColor(hsv);
+        float hue = hsv[0], saturation = hsv[1];
+        return new Theme("Свой цвет", "LauncherGreen", R.drawable.ramora_icon, accent,
+                android.graphics.Color.HSVToColor(new float[]{hue, saturation * .65f, .085f}),
+                android.graphics.Color.HSVToColor(new float[]{hue, saturation * .6f, .14f}),
+                android.graphics.Color.HSVToColor(new float[]{hue, saturation * .5f, .20f}),
+                android.graphics.Color.HSVToColor(new float[]{hue, saturation * .6f, .34f}));
+    }
     private final Context context;
     private final AtomicFile iconFile;
 
