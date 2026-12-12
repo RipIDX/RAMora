@@ -3,6 +3,7 @@ package com.ramora.browser;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.app.PendingIntent;
 import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
@@ -115,16 +116,20 @@ final class BrowserAppearance {
                 return updated;
             }
         }
-        return manager.requestPinShortcut(shortcut, null);
+        Intent callback = new Intent(context, ShortcutPinnedReceiver.class);
+        PendingIntent confirmed = PendingIntent.getBroadcast(context, 0, callback,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return manager.requestPinShortcut(shortcut, confirmed.getIntentSender());
     }
 
     void resetCustomIcon(Theme theme) {
         iconFile.delete();
         selectLauncherTheme(theme);
-        updatePinnedIcon(Icon.createWithResource(context, theme.icon()));
+        ShortcutManager shortcuts = context.getSystemService(ShortcutManager.class);
+        if (shortcuts != null) shortcuts.disableShortcuts(Collections.singletonList(SHORTCUT_ID));
     }
 
-    private void hideLauncherAliases() {
+    void hideLauncherAliases() {
         PackageManager manager = context.getPackageManager();
         for (Theme theme : THEMES) setAlias(manager, theme, PackageManager.COMPONENT_ENABLED_STATE_DISABLED);
     }

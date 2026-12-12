@@ -89,5 +89,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <receiver android:name=".ShortcutPinnedReceiver" android:exported="false" />
     </application>
 </manifest>
