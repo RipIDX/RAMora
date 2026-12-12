@@ -1215,7 +1215,6 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         addServiceRow(panel, "Переводчик Google", "Перевод текста и сайтов", "https://translate.google.com/");
         addServiceRow(panel, "Читалка · Google Books", "Книги и личная библиотека", "https://books.google.com/");
         addServiceRow(panel, "Умная камера · Google Lens", "Поиск по изображению", "https://lens.google/");
-        addAction(panel, "tools", "Калькулятор", () -> showNumberTool(false));
         addAction(panel, "convert", "Конвертер величин", () -> showNumberTool(true));
         addAction(panel, "note", "Заметки", () -> showLibrary(true));
         addAction(panel, "tabs", "Вкладки браузера", this::showTabs);
@@ -1249,8 +1248,8 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
                 String name = services[j][0], url = services[j][1];
                 LinearLayout cell = column(); cell.setGravity(Gravity.CENTER);
                 SiteIcon badge = new SiteIcon(this, url);
-                badge.setBackground(shape(theme.tile(), 14, theme.stroke()));
-                cell.addView(badge, linear(44, 44)); addSpace(cell, 4);
+                badge.setBackground(shape(theme.tile(), 28, theme.stroke()));
+                cell.addView(badge, linear(56, 56)); addSpace(cell, 4);
                 TextView caption = label(name, 11, PAPER, false); caption.setGravity(Gravity.CENTER);
                 cell.addView(caption, linear(-1, 30));
                 makeButton(cell, name, () -> openSite(url, true));
@@ -1263,9 +1262,9 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
                             }).show();
                     return true;
                 });
-                line.addView(cell, new LinearLayout.LayoutParams(0, dp(86), 1));
+                line.addView(cell, new LinearLayout.LayoutParams(0, dp(98), 1));
             }
-            panel.addView(line, linear(-1, 86));
+            panel.addView(line, linear(-1, 98));
         }
         try {
             JSONArray custom = new JSONArray(preferences.getString("customServices", "[]"));
@@ -1305,8 +1304,8 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private void addServiceRow(LinearLayout panel, String title, String subtitle, String url) {
         LinearLayout card = row(); card.setPadding(dp(8), dp(8), dp(8), dp(8));
         SiteIcon badge = new SiteIcon(this, url);
-        badge.setBackground(shape(theme.tile(), 14, theme.stroke()));
-        card.addView(badge, linear(44, 44));
+        badge.setBackground(shape(theme.tile(), 26, theme.stroke()));
+        card.addView(badge, linear(52, 52));
         LinearLayout words = column(); words.setPadding(dp(14), 0, 0, 0);
         words.addView(label(title, 18, PAPER, true)); addSpace(words, 5);
         words.addView(label(subtitle, 13, MUTED, false));
@@ -1503,7 +1502,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showAbout() {
-        new RamoraDialog(this, theme).setTitle("RAMora 1.0 · Бета 6")
+        new RamoraDialog(this, theme).setTitle("RAMora 1.0 · Бета 7")
                 .setMessage("Android-браузер на движке Mozilla GeckoView. Интерфейс, видеофон, заметки, настройки и выбор ИИ-сервисов разработаны для RAMora. Сервисы Google и ИИ открываются на официальных сайтах; вход выполняется в них.")
                 .setNegativeButton("Закрыть", null)
                 .setPositiveButton("Исходный код", (dialog, which) -> openSite("https://github.com/RipIDX/RAMora", true)).show();
