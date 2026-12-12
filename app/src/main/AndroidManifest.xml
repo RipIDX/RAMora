@@ -90,6 +90,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <activity-alias android:name=".LauncherRecovery" android:targetActivity=".BrowserActivity"
+            android:enabled="true" android:exported="true" android:icon="@drawable/ramora_icon">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <receiver android:name=".ShortcutPinnedReceiver" android:exported="false" />
         <receiver android:name=".NoteReminder" android:exported="false" />
     </application>

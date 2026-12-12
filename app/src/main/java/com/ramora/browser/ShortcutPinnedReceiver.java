@@ -6,6 +6,6 @@ import android.content.Intent;
 
 public final class ShortcutPinnedReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
-        new BrowserAppearance(context).hideLauncherAliases();
+        new BrowserAppearance(context).ensureLauncherAvailable();
     }
 }

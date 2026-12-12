@@ -8,4 +8,12 @@
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
     </style>
+    <style name="RamoraDialogTheme" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#67F7A9</item>
+        <item name="android:colorBackground">#0D2118</item>
+        <item name="android:textColorPrimary">#ECF8F0</item>
+        <item name="android:textColorSecondary">#A0B9AC</item>
+        <item name="android:windowMinWidthMajor">88%</item>
+        <item name="android:windowMinWidthMinor">88%</item>
+    </style>
 </resources>

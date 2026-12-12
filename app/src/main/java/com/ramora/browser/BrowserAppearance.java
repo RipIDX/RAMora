@@ -110,7 +110,7 @@ final class BrowserAppearance {
         PackageManager manager = context.getPackageManager();
         setAlias(manager, selected, PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
         for (Theme theme : THEMES) {
-            if (theme != selected) setAlias(manager, theme, PackageManager.COMPONENT_ENABLED_STATE_DISABLED);
+            if (!theme.alias().equals(selected.alias())) setAlias(manager, theme, PackageManager.COMPONENT_ENABLED_STATE_DISABLED);
         }
         if (customIcon() == null) updatePinnedIcon(Icon.createWithResource(context, selected.icon()));
     }
@@ -120,10 +120,10 @@ final class BrowserAppearance {
         ShortcutManager manager = context.getSystemService(ShortcutManager.class);
         if (manager == null || !manager.isRequestPinShortcutSupported()) return false;
         ShortcutInfo shortcut = shortcut(Icon.createWithBitmap(bitmap));
+        manager.enableShortcuts(Collections.singletonList(SHORTCUT_ID));
         for (ShortcutInfo pinned : manager.getPinnedShortcuts()) {
             if (SHORTCUT_ID.equals(pinned.getId())) {
                 boolean updated = manager.updateShortcuts(Collections.singletonList(shortcut));
-                if (updated) hideLauncherAliases();
                 return updated;
             }
         }
@@ -140,9 +140,21 @@ final class BrowserAppearance {
         if (shortcuts != null) shortcuts.disableShortcuts(Collections.singletonList(SHORTCUT_ID));
     }
 
-    void hideLauncherAliases() {
+    void ensureLauncherAvailable() {
         PackageManager manager = context.getPackageManager();
-        for (Theme theme : THEMES) setAlias(manager, theme, PackageManager.COMPONENT_ENABLED_STATE_DISABLED);
+        for (Theme theme : THEMES) {
+            int state = manager.getComponentEnabledSetting(new ComponentName(context.getPackageName(), context.getPackageName() + "." + theme.alias()));
+            if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && theme == THEMES[0])) { disableRecovery(manager); return; }
+        }
+        int index = context.getSharedPreferences("browser", Context.MODE_PRIVATE).getInt("theme", 0);
+        Theme selected = THEMES[Math.max(0, Math.min(index, THEMES.length - 1))];
+        setAlias(manager, selected, PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
+        disableRecovery(manager);
+    }
+
+    private void disableRecovery(PackageManager manager) {
+        ComponentName recovery = new ComponentName(context.getPackageName(), context.getPackageName() + ".LauncherRecovery");
+        manager.setComponentEnabledSetting(recovery, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
     }
 
     private void updatePinnedIcon(Icon icon) {

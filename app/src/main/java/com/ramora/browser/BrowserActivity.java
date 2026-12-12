@@ -141,6 +141,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         selectedModel = preferences.getString("selectedModel", "Авто");
         shelf = new BrowserShelf(getSharedPreferences("library", MODE_PRIVATE));
         appearance = new BrowserAppearance(this);
+        appearance.ensureLauncherAvailable();
         int themeIndex = preferences.getInt("theme", 0);
         theme = BrowserAppearance.THEMES[Math.max(0, Math.min(themeIndex, BrowserAppearance.THEMES.length - 1))];
         if (preferences.contains("customColor")) theme = BrowserAppearance.customTheme(preferences.getInt("customColor", theme.accent()));
@@ -441,19 +442,22 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void selectDock(int index) {
         activeDock = index;
-        for (int i = 0; i < dockViews.size(); i++) dockViews.get(i).setBackground(
-                clickBackground(i == index ? theme.tile() : Color.TRANSPARENT, 16, i == index ? theme.stroke() : 0));
+        for (int i = 0; i < dockViews.size(); i++) {
+            LinearLayout item = (LinearLayout) dockViews.get(i);
+            item.setBackground(clickBackground(Color.TRANSPARENT, 14, 0));
+            item.getChildAt(0).setBackground(shape(i == index ? theme.tile() : Color.TRANSPARENT, 14, i == index ? theme.stroke() : 0));
+            ((TextView) item.getChildAt(1)).setTextColor(i == index ? theme.accent() : MUTED);
+        }
     }
 
     private TextView addDockItem(LinearLayout dock, String icon, String caption,
             Runnable action, boolean accent) {
         LinearLayout item = column();
         item.setGravity(Gravity.CENTER);
-        if (!accent) item.setBackground(clickBackground(Color.TRANSPARENT, 14, 0));
-        LineIcon glyph = new LineIcon(this, icon, accent ? theme.base() : PAPER, accent ? 23 : 21);
-        if (accent) glyph.setBackground(shape(theme.accent(), 15, 0));
-        item.addView(glyph, accent ? linear(44, 38) : linear(29, 28));
-        addSpace(item, 3);
+        item.setBackground(clickBackground(Color.TRANSPARENT, 14, 0));
+        LineIcon glyph = new LineIcon(this, icon, PAPER, 22);
+        glyph.setBackground(shape(accent ? theme.tile() : Color.TRANSPARENT, 14, accent ? theme.stroke() : 0));
+        item.addView(glyph, linear(46, 34));
         TextView text = label(caption, 10, accent ? theme.accent() : MUTED, accent);
         item.addView(text, linear(-2, -2));
         makeButton(item, caption, action);
@@ -461,6 +465,16 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         position.setMargins(dp(2), 0, dp(2), 0);
         dock.addView(item, position);
         return text;
+    }
+
+    private void addMainDock(LinearLayout dock) {
+        dock.setPadding(dp(9), dp(5), dp(9), dp(5));
+        dock.setBackgroundColor(theme.base());
+        addDockItem(dock, "home", "Главная", this::goHome, activeDock == 0);
+        addDockItem(dock, "tools", "Сервисы", this::showTools, activeDock == 1);
+        addDockItem(dock, "ai", "ИИ", this::showAiScreen, activeDock == 2);
+        addDockItem(dock, "history", "История", () -> { selectDock(3); showLibrary(false); }, activeDock == 3);
+        addDockItem(dock, "profile", "Профиль", this::showProfile, activeDock == 4);
     }
 
     private void renderHomeTabs() {
@@ -554,7 +568,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private void openAi(int provider) {
         if (clearingSiteData) return;
         if (!preferences.getBoolean("ai_signed_in_" + provider, false)) {
-            new AlertDialog.Builder(this).setTitle("Вход в " + PROVIDERS[provider].name())
+            new RamoraDialog(this, theme).setTitle("Вход в " + PROVIDERS[provider].name())
                     .setMessage("Чтобы пользоваться этим ИИ, войдите в аккаунт сервиса. RAMora откроет официальный сайт, пароль останется у выбранного сервиса.")
                     .setNegativeButton("Позже", null)
                     .setPositiveButton("Войти", (dialog, which) -> displayProvider(provider))
@@ -728,7 +742,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         composerActions.addView(iconButton("arrow", "Отправить сообщение", theme.accent(), () -> {
             if (aiDraft.trim().isEmpty()) { message.setError("Введите сообщение"); return; }
             saveAiQuery(aiDraft.trim());
-            new AlertDialog.Builder(this).setTitle("Войти в " + PROVIDERS[selectedAi].name())
+            new RamoraDialog(this, theme).setTitle("Войти в " + PROVIDERS[selectedAi].name())
                     .setMessage("Для отправки откройте чат сервиса и войдите в аккаунт, если вход ещё не выполнен. Запрос будет скопирован — вставьте его в чат.")
                     .setNegativeButton("Отмена", null).setPositiveButton("Открыть чат", (dialog, which) -> {
                         getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Запрос", aiDraft.trim()));
@@ -738,11 +752,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         composer.addView(composerActions, linear(-1, 46));
         screen.addView(composer, linear(-1, -2));
         LinearLayout dock = row();
-        addDockItem(dock, "home", "Главная", this::goHome, false);
-        addDockItem(dock, "tools", "Сервисы", this::showTools, false);
-        addDockItem(dock, "ai", "ИИ", this::showAiScreen, true);
-        addDockItem(dock, "history", "История", () -> showLibrary(false), false);
-        addDockItem(dock, "profile", "Профиль", this::showProfile, false);
+        addMainDock(dock);
         screen.addView(dock, linear(-1, 66));
         animateIn(overlay);
     }
@@ -799,7 +809,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void showProviderFeatures(int index) {
         String[] descriptions = {"Разбор задач, код и пошаговый анализ.", "Голос, изображения и инструменты зависят от аккаунта.", "Проекты и артефакты доступны на сайте Claude.", "Интеграция сервисов Google и работа с файлами.", "Поиск в сети и ответы со ссылками.", "Длинный контекст и инструменты Kimi."};
-        new AlertDialog.Builder(this).setTitle(PROVIDERS[index].name()).setMessage(descriptions[index]).setPositiveButton("Понятно", null).show();
+        new RamoraDialog(this, theme).setTitle(PROVIDERS[index].name()).setMessage(descriptions[index]).setPositiveButton("Понятно", null).show();
     }
 
     private void showAiHistory() {
@@ -872,9 +882,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         TextView heading = label(notes ? "Заметки" : "История", 29, PAPER, true);
         if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        header.addView(notes
-                ? iconButton("plus", "Новая заметка", theme.accent(), () -> editNote(null))
-                : iconButton("trash", "Очистить историю", theme.accent(), this::confirmHistoryClear), linear(48, 48));
+        if (!notes) header.addView(iconButton("trash", "Очистить историю", theme.accent(), this::confirmHistoryClear), linear(48, 48));
         screen.addView(header, linear(-1, 62));
 
         ScrollView scroll = new ScrollView(this);
@@ -954,7 +962,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void confirmHistoryClear() {
         if (shelf.visits().isEmpty()) return;
-        new AlertDialog.Builder(this).setTitle("Очистить историю?")
+        new RamoraDialog(this, theme).setTitle("Очистить историю?")
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Очистить", (dialog, which) -> {
                     shelf.clearVisits();
@@ -970,7 +978,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             String detail = lines.length > 1 ? lines[1] : android.text.format.DateFormat
                     .getMediumDateFormat(this).format(new Date(note.time()));
             addLibraryRow(list, "note", title, detail, () -> editNote(note), "Удалить заметку " + title,
-                    () -> new AlertDialog.Builder(this).setTitle("Удалить заметку?")
+                    () -> new RamoraDialog(this, theme).setTitle("Удалить заметку?")
                             .setNegativeButton("Отмена", null)
                             .setPositiveButton("Удалить", (dialog, which) -> {
                                 shelf.removeNote(note);
@@ -980,8 +988,8 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         if (list.getChildCount() == 0) {
             list.addView(label("Здесь будут ваши заметки", 15, MUTED, false), linear(-1, -2));
             addSpace(list, 12);
-            addAction(list, "plus", "Создать заметку", () -> editNote(null));
         }
+        addAction(list, "plus", "Создать заметку", () -> editNote(null));
     }
 
     private void addLibraryRow(LinearLayout list, String glyph, String title, String detail,
@@ -1012,14 +1020,22 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void editNote(BrowserShelf.Note note) {
         if (note == null) {
-            EditText title = new EditText(this); title.setHint("Название заметки");
-            AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Как назвать заметку?").setView(title)
-                    .setNegativeButton("Отмена", null).setPositiveButton("Продолжить", null).create();
-            dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            LinearLayout panel = showPanel("Новая заметка", false, () -> showLibrary(true));
+            panel.addView(label("Дайте заметке короткое название", 14, MUTED, false));
+            addSpace(panel, 18);
+            EditText title = address("Например, идеи на выходные", 18);
+            title.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            title.setPadding(dp(16), dp(12), dp(16), dp(12));
+            title.setBackground(shape(theme.tile(), 16, theme.stroke()));
+            panel.addView(title, linear(-1, 58));
+            addSpace(panel, 18);
+            addAction(panel, "arrow", "Открыть редактор", () -> {
                 String value = title.getText().toString().trim();
                 if (value.isEmpty()) { title.setError("Введите название"); return; }
-                dialog.dismiss(); editNamedNote(null, value);
-            })); dialog.show(); return;
+                editNamedNote(null, value);
+            });
+            addAction(panel, "back", "Отмена", () -> showLibrary(true));
+            return;
         }
         editNamedNote(note, note.text().split("\n", 2)[0]);
     }
@@ -1035,7 +1051,9 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         overlay.addView(editor, frame(-1, -1, Gravity.TOP));
         LinearLayout header = row();
         header.addView(iconButton("back", "К заметкам", theme.accent(), () -> showLibrary(true)), linear(48, 48));
-        header.addView(label(noteTitle, 22, PAPER, true), new LinearLayout.LayoutParams(0, dp(48), 1));
+        TextView noteHeading = label(noteTitle, 20, PAPER, true);
+        noteHeading.setGravity(Gravity.CENTER_VERTICAL); noteHeading.setMaxLines(1); noteHeading.setEllipsize(TextUtils.TruncateAt.END);
+        header.addView(noteHeading, new LinearLayout.LayoutParams(0, dp(48), 1));
         editor.addView(header, linear(-1, 52));
         addSpace(editor, 18);
         EditText text = new EditText(this);
@@ -1053,12 +1071,12 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         addSpace(editor, 14);
         final long[] reminder = {0};
         addAction(editor, "history", "Напомнить в определённое время", () -> {
-            new AlertDialog.Builder(this).setTitle("Формат времени")
+            new RamoraDialog(this, theme).setTitle("Формат времени")
                     .setItems(new String[]{"24 часа", "12 часов · AM / PM"}, (dialog, format) -> {
                         java.util.Calendar calendar = java.util.Calendar.getInstance();
-                        new android.app.DatePickerDialog(this, (picker, year, month, day) -> {
+                        new android.app.DatePickerDialog(this, R.style.RamoraDialogTheme, (picker, year, month, day) -> {
                             calendar.set(year, month, day);
-                            new android.app.TimePickerDialog(this, (clock, hour, minute) -> {
+                            new android.app.TimePickerDialog(this, R.style.RamoraDialogTheme, (clock, hour, minute) -> {
                                 calendar.set(java.util.Calendar.HOUR_OF_DAY, hour); calendar.set(java.util.Calendar.MINUTE, minute);
                                 calendar.set(java.util.Calendar.SECOND, 0);
                                 if (calendar.getTimeInMillis() <= System.currentTimeMillis()) { toast("Выберите время в будущем"); return; }
@@ -1098,7 +1116,13 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             {"Музыка", "https://music.youtube.com/"}, {"Книги", "https://books.google.com/"},
             {"Авиабилеты", "https://www.google.com/travel/flights"}, {"Путешествия", "https://www.google.com/travel/"},
             {"Покупки", "https://shopping.google.com/"}, {"Meet", "https://meet.google.com/"},
-            {"Поиск", "https://www.google.com/"}, {"Академия", "https://scholar.google.com/"}
+            {"Поиск", "https://www.google.com/"}, {"Академия", "https://scholar.google.com/"},
+            {"VK", "https://vk.com/"}, {"RuTube", "https://rutube.ru/"},
+            {"Ozon", "https://www.ozon.ru/"}, {"Wildberries", "https://www.wildberries.ru/"},
+            {"Госуслуги", "https://www.gosuslugi.ru/"}, {"2ГИС", "https://2gis.ru/"},
+            {"Почта Mail", "https://mail.ru/"}, {"Авито", "https://www.avito.ru/"},
+            {"Кинопоиск", "https://www.kinopoisk.ru/"}, {"Яндекс Карты", "https://yandex.ru/maps/"},
+            {"Дзен", "https://dzen.ru/"}, {"Туту", "https://www.tutu.ru/"}
         };
         for (int i = 0; i < services.length; i += 4) {
             LinearLayout line = row();
@@ -1130,7 +1154,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         EditText name = new EditText(this); name.setHint("Название сервиса");
         EditText url = new EditText(this); url.setHint("https://example.com"); url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         form.addView(name); form.addView(url);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Свой сервис").setView(form)
+        AlertDialog dialog = new RamoraDialog(this, theme).setTitle("Свой сервис").setView(form)
                 .setNegativeButton("Отмена", null).setPositiveButton("Добавить", null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             String address = url.getText().toString().trim();
@@ -1175,11 +1199,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
         screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout dock = row();
-        addDockItem(dock, "home", "Главная", this::goHome, false);
-        addDockItem(dock, "tools", "Сервисы", this::showTools, false);
-        addDockItem(dock, "ai", "ИИ", this::showAiScreen, false);
-        addDockItem(dock, "history", "История", () -> showLibrary(false), false);
-        addDockItem(dock, "profile", "Профиль", this::showProfile, false);
+        addMainDock(dock);
         screen.addView(dock, linear(-1, 66));
         animateIn(overlay);
         return content;
@@ -1335,16 +1355,21 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         addSpace(panel, 8);
         addServiceRow(panel, "Gmail", "Открыть почту Google", "https://mail.google.com/");
         addServiceRow(panel, "Google One", "Подписка и хранилище", "https://one.google.com/");
-        addServiceRow(panel, "Сменить аккаунт Google", "Выбрать или добавить аккаунт", "https://accounts.google.com/AccountChooser");
         addSpace(panel, 18);
         addAction(panel, "tools", "Настройки приложения", this::showSettings);
         addAction(panel, "profile", "Сохранённые входы на сайтах", this::showSiteAccounts);
         addAction(panel, "globe", "О RAMora и исходный код", this::showAbout);
         addAction(panel, "note", "Обратная связь · @sc3n3cor", () -> openSite("https://t.me/sc3n3cor", true));
+        addSpace(panel, 20);
+        TextView switchAccount = label("Сменить аккаунт Google  ›", 16, theme.accent(), true);
+        switchAccount.setPadding(dp(14), dp(14), dp(14), dp(14));
+        switchAccount.setBackground(clickBackground(theme.tile(), 16, theme.stroke()));
+        makeButton(switchAccount, "Сменить аккаунт Google", () -> openSite("https://accounts.google.com/AccountChooser", true));
+        panel.addView(switchAccount, linear(-1, -2));
     }
 
     private void showAbout() {
-        new AlertDialog.Builder(this).setTitle("RAMora")
+        new RamoraDialog(this, theme).setTitle("RAMora")
                 .setMessage("Android-браузер на движке Mozilla GeckoView. Интерфейс, видеофон, заметки, настройки и выбор ИИ-сервисов разработаны для RAMora. Сервисы Google и ИИ открываются на официальных сайтах; вход выполняется в них.")
                 .setNegativeButton("Закрыть", null)
                 .setPositiveButton("Исходный код", (dialog, which) -> openSite("https://github.com/RipIDX/RAMora", true)).show();
@@ -1373,7 +1398,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showAccount(SiteAccounts.Account account) {
-        new AlertDialog.Builder(this).setTitle(account.host())
+        new RamoraDialog(this, theme).setTitle(account.host())
                 .setItems(new String[]{"Открыть сайт", "Очистить данные сайта", "Удалить запись о входе"},
                         (dialog, choice) -> {
                             if (choice == 0) openSite(account.origin(), true);
@@ -1395,7 +1420,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         LinearLayout field = column();
         field.setPadding(dp(22), dp(8), dp(22), 0);
         field.addView(username, linear(-1, -2));
-        new AlertDialog.Builder(this).setTitle(Uri.parse(url).getHost())
+        new RamoraDialog(this, theme).setTitle(Uri.parse(url).getHost())
                 .setView(field)
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Запомнить", (dialog, which) -> {
@@ -1425,7 +1450,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             labels[i] = cookieBehaviorLabel(modes[i]);
             if (modes[i] == cookieBehavior) checked = i;
         }
-        new AlertDialog.Builder(this).setTitle("Режим cookie")
+        new RamoraDialog(this, theme).setTitle("Режим cookie")
                 .setSingleChoiceItems(labels, checked, (dialog, choice) -> {
                     cookieBehavior = modes[choice];
                     engine.setCookieBehavior(cookieBehavior);
@@ -1448,7 +1473,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         String title = host == null
                 ? (allSiteData ? "Очистить данные всех сайтов?" : "Очистить cookie?")
                 : "Очистить данные " + host + "?";
-        new AlertDialog.Builder(this).setTitle(title)
+        new RamoraDialog(this, theme).setTitle(title)
                 .setMessage("После очистки на затронутых сайтах может потребоваться войти заново.")
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Очистить", (dialog, which) -> clearStorage(host, allSiteData))
@@ -1468,7 +1493,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         long flags = allSiteData
                 ? StorageController.ClearFlags.SITE_DATA | StorageController.ClearFlags.AUTH_SESSIONS
                 : StorageController.ClearFlags.COOKIES;
-        AlertDialog status = new AlertDialog.Builder(this)
+        AlertDialog status = new RamoraDialog(this, theme)
                 .setMessage("Очистка данных…").setCancelable(false).show();
         engine.clearSiteData(host, flags).accept(
                 ignored -> finishStorageClear(status, "Готово"),
@@ -1589,7 +1614,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             names[i] = item.name();
             if (item == theme) checked = i;
         }
-        new AlertDialog.Builder(this).setTitle("Цвет оформления")
+        new RamoraDialog(this, theme).setTitle("Цвет оформления")
                 .setSingleChoiceItems(names, checked, (dialog, choice) -> {
                     dialog.dismiss();
                     BrowserAppearance.Theme selectedTheme = BrowserAppearance.THEMES[choice];
@@ -1997,7 +2022,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
                 return GeckoResult.fromValue(request.dismiss());
             }
             GeckoResult<PromptResponse> result = new GeckoResult<>();
-            new AlertDialog.Builder(BrowserActivity.this)
+            new RamoraDialog(BrowserActivity.this, theme)
                     .setTitle("Запомнить вход на " + host + "?")
                     .setMessage(option.value.username + "\nВ профиле сохраняется только имя аккаунта.")
                     .setNegativeButton("Пропустить", (dialog, which) -> {
