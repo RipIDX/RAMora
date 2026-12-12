@@ -47,6 +47,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import org.xmlpull.v1.XmlPullParser;
+import android.util.Xml;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.util.ArrayList;
@@ -310,17 +314,18 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         content.addView(label("Новости без шума", 24, PAPER, true), linear(-1, 38));
         content.addView(label("Подборка мирных и общественно значимых новостей", 13, MUTED, false), linear(-1, 25));
         addSpace(content, 10);
-        addNewsCards(content);
+        LinearLayout newsList = column();
+        content.addView(newsList, linear(-1, -2));
+        addNewsCards(newsList);
+        loadNews(newsList);
         homeTabs = column(); // вкладки доступны только в отдельном разделе
     }
 
     private void addNewsCards(LinearLayout content) {
         String[][] news = {
-            {"Наука", "Новые открытия и исследования", "https://ru.wikipedia.org/wiki/Наука"},
-            {"Технологии", "Развитие цифровых сервисов", "https://ru.wikipedia.org/wiki/Технология"},
-            {"Культура", "События искусства и образования", "https://ru.wikipedia.org/wiki/Культура"},
-            {"Природа", "Экология, климат и животный мир", "https://ru.wikipedia.org/wiki/Природа"},
-            {"Здоровье", "Полезные материалы о здоровье", "https://ru.wikipedia.org/wiki/Здоровье"}
+            {"Наука", "Открытия и исследования", "https://naked-science.ru/"},
+            {"Технологии", "Новости устройств и цифрового мира", "https://www.ixbt.com/news/"},
+            {"Культура", "Кино, музеи и искусство", "https://www.culture.ru/news"}
         };
         for (String[] item : news) {
             LinearLayout card = column();
@@ -333,6 +338,54 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             content.addView(card, linear(-1, 76));
             addSpace(content, 8);
         }
+    }
+
+    private void loadNews(LinearLayout list) {
+        new Thread(() -> {
+            ArrayList<String[]> items = new ArrayList<>();
+            String[][] feeds = {{"Наука", "https://naked-science.ru/feed"}, {"Технологии", "https://www.ixbt.com/export/news.rss"}};
+            for (String[] feed : feeds) {
+                HttpURLConnection connection = null;
+                try {
+                    connection = (HttpURLConnection) new URL(feed[1]).openConnection();
+                    connection.setConnectTimeout(5000);
+                    connection.setReadTimeout(5000);
+                    XmlPullParser parser = Xml.newPullParser();
+                    parser.setInput(connection.getInputStream(), null);
+                    String title = null, link = null;
+                    boolean inItem = false;
+                    int event;
+                    while ((event = parser.next()) != XmlPullParser.END_DOCUMENT && items.size() < 12) {
+                        if (event == XmlPullParser.START_TAG) {
+                            String tag = parser.getName();
+                            if ("item".equalsIgnoreCase(tag)) { inItem = true; title = null; link = null; }
+                            else if (inItem && "title".equalsIgnoreCase(tag)) title = parser.nextText();
+                            else if (inItem && "link".equalsIgnoreCase(tag)) link = parser.nextText();
+                        } else if (event == XmlPullParser.END_TAG && "item".equalsIgnoreCase(parser.getName())) {
+                            if (title != null && link != null && BrowserEngine.isWebUrl(link)) items.add(new String[]{feed[0], title, link});
+                            inItem = false;
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Keep the source cards when a feed cannot be reached.
+                } finally { if (connection != null) connection.disconnect(); }
+            }
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || items.isEmpty()) return;
+                list.removeAllViews();
+                for (String[] item : items) {
+                    LinearLayout card = column();
+                    card.setPadding(dp(14), dp(12), dp(14), dp(12));
+                    card.setBackground(clickBackground(theme.panel(), 16, theme.stroke()));
+                    card.addView(label(item[0], 12, theme.accent(), true));
+                    addSpace(card, 5);
+                    card.addView(label(item[1], 16, PAPER, true));
+                    makeButton(card, item[1], () -> openSite(item[2], true));
+                    list.addView(card, linear(-1, -2));
+                    addSpace(list, 8);
+                }
+            });
+        }, "RAMora news").start();
     }
 
     private TextView addNav(String icon, String caption, Runnable action, boolean accent) {
