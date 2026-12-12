@@ -61,5 +61,33 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <activity-alias android:name=".LauncherRed" android:targetActivity=".BrowserActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/ramora_icon_red">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherOrange" android:targetActivity=".BrowserActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/ramora_icon_orange">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherYellow" android:targetActivity=".BrowserActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/ramora_icon_yellow">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherIndigo" android:targetActivity=".BrowserActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/ramora_icon_indigo">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

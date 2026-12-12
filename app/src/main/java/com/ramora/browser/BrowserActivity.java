@@ -36,6 +36,8 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.Spinner;
+import android.widget.SeekBar;
+import android.widget.VideoView;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -77,7 +79,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         new Provider("Claude", "Письмо и работа с текстом", "C", 0xffffc1a4, "https://claude.ai/"),
         new Provider("Gemini", "Помощник Google", "✦", 0xffbdcaff, "https://gemini.google.com/"),
         new Provider("Perplexity", "Поиск с источниками", "P", 0xff7bece2, "https://www.perplexity.ai/"),
-        new Provider("Microsoft Copilot", "Помощник Microsoft", "M", 0xffe1c5ff, "https://copilot.microsoft.com/")
+        new Provider("Kimi", "Длинный контекст и анализ", "K", 0xffe1c5ff, "https://kimi.moonshot.cn/")
     };
 
     private final ArrayList<BrowserEngine.Tab> tabs = new ArrayList<>();
@@ -112,6 +114,8 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private Uri videoUri;
     private boolean economy, resumed, lowMemoryVideo, fullScreen;
     private boolean showHome = true;
+    private boolean aiHistoryOpen;
+    private int aiCompanyFilter = -1;
     private PromptDelegate.FilePrompt filePrompt;
     private GeckoResult<PromptDelegate.PromptResponse> fileResult;
 
@@ -136,6 +140,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         engine = new BrowserEngine(this, this, new BrowserPrompts(), siteAccounts, cookieBehavior);
         engine.pageFonts().setSystemTypeface(new TextView(this).getTypeface());
         buildInterface();
+        video.setCrop(preferences.getFloat("videoX", 0), preferences.getFloat("videoY", 0), preferences.getFloat("videoZoom", 1));
         registerReceiver(powerChanges, new IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED));
         if (state == null) handleIntent(getIntent());
         else if (state.getBoolean("reopenCustomization")) showCustomization();
@@ -234,6 +239,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private void buildHome() {
         wallpaperPhoto = new ImageView(this);
         wallpaperPhoto.setImageResource(R.drawable.aurora);
+        wallpaperPhoto.setColorFilter(theme.accent(), android.graphics.PorterDuff.Mode.MULTIPLY);
         wallpaperPhoto.setScaleType(ImageView.ScaleType.CENTER_CROP);
         wallpaperPhoto.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         wallpaperPhoto.setVisibility(showAurora ? View.VISIBLE : View.INVISIBLE);
@@ -280,18 +286,53 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         goSize.rightMargin = dp(7);
         search.addView(go, goSize);
         content.addView(search, linear(-1, 57));
+        LinearLayout suggestions = column();
+        content.addView(suggestions, linear(-1, -2));
+        homeAddress.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                suggestions.removeAllViews();
+                String query = s.toString().trim().toLowerCase(Locale.ROOT);
+                if (query.length() < 2) return;
+                int found = 0;
+                for (BrowserShelf.Visit visit : shelf.visits()) {
+                    if (!(visit.title() + " " + visit.url()).toLowerCase(Locale.ROOT).contains(query)) continue;
+                    String url = visit.url();
+                    addAction(suggestions, "history", visit.title().isEmpty() ? url : visit.title(), () -> openSite(url, true));
+                    if (++found == 4) break;
+                }
+                addAction(suggestions, "search", "Искать: " + s, () -> submit(homeAddress));
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
         addSpace(content, 24);
 
-        LinearLayout section = row();
-        TextView heading = label("Вкладки", 27, PAPER, true);
-        section.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        section.addView(chip("plus", "Новая", this::startNewTab), linear(-2, 39));
-        content.addView(section, linear(-1, 45));
+        content.addView(label("Новости без шума", 24, PAPER, true), linear(-1, 38));
+        content.addView(label("Подборка мирных и общественно значимых новостей", 13, MUTED, false), linear(-1, 25));
         addSpace(content, 10);
+        addNewsCards(content);
+        homeTabs = column(); // вкладки доступны только в отдельном разделе
+    }
 
-        homeTabs = column();
-        content.addView(homeTabs, linear(-1, -2));
-        renderHomeTabs();
+    private void addNewsCards(LinearLayout content) {
+        String[][] news = {
+            {"Наука", "Новые открытия и исследования", "https://ru.wikipedia.org/wiki/Наука"},
+            {"Технологии", "Развитие цифровых сервисов", "https://ru.wikipedia.org/wiki/Технология"},
+            {"Культура", "События искусства и образования", "https://ru.wikipedia.org/wiki/Культура"},
+            {"Природа", "Экология, климат и животный мир", "https://ru.wikipedia.org/wiki/Природа"},
+            {"Здоровье", "Полезные материалы о здоровье", "https://ru.wikipedia.org/wiki/Здоровье"}
+        };
+        for (String[] item : news) {
+            LinearLayout card = column();
+            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+            card.setBackground(clickBackground(theme.panel(), 16, theme.stroke()));
+            card.addView(label(item[0], 16, theme.accent(), true));
+            addSpace(card, 5);
+            card.addView(label(item[1], 14, PAPER, false));
+            makeButton(card, "Открыть: " + item[0], () -> openSite(item[2], true));
+            content.addView(card, linear(-1, 76));
+            addSpace(content, 8);
+        }
     }
 
     private TextView addNav(String icon, String caption, Runnable action, boolean accent) {
@@ -406,6 +447,18 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void openAi(int provider) {
         if (clearingSiteData) return;
+        if (!preferences.getBoolean("ai_signed_in_" + provider, false)) {
+            new AlertDialog.Builder(this).setTitle("Вход в " + PROVIDERS[provider].name())
+                    .setMessage("Чтобы пользоваться этим ИИ, войдите в аккаунт сервиса. RAMora откроет официальный сайт, пароль останется у выбранного сервиса.")
+                    .setNegativeButton("Позже", null)
+                    .setPositiveButton("Войти", (dialog, which) -> displayProvider(provider))
+                    .show();
+            return;
+        }
+        displayProvider(provider);
+    }
+
+    private void displayProvider(int provider) {
         BrowserEngine.Tab tab = aiTabs.get(provider);
         if (tab == null) {
             tab = new BrowserEngine.Tab(PROVIDERS[provider].url(), provider);
@@ -450,7 +503,11 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         loading.setVisibility(View.GONE);
         webHost.setVisibility(View.GONE);
         home.setVisibility(View.VISIBLE);
-        renderHomeTabs();
+        home.animate().cancel();
+        home.setAlpha(0f);
+        home.setTranslationY(dp(12));
+        home.animate().alpha(1f).translationY(0).setDuration(220).start();
+        if (homeTabs.getParent() != null) renderHomeTabs();
         updateControls();
         updateVideo();
     }
@@ -524,11 +581,40 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showAiDrawer() {
-        LinearLayout panel = showPanel("ИИ-помощники", true);
-        TextView details = label("Выберите сервис, чтобы открыть чат", 13, MUTED, false);
+        LinearLayout panel = showPanel("ИИ", true);
+        panel.addView(label("Привет! Чем помочь сегодня?", 25, PAPER, true), linear(-1, 70));
+        panel.addView(label("Выберите модель. Для чата используйте вход в её официальный аккаунт.", 13, MUTED, false), linear(-1, -2));
+        addSpace(panel, 10);
+        LinearLayout prompt = row();
+        prompt.setBackground(shape(theme.tile(), 17, theme.stroke()));
+        EditText promptText = address("Напишите запрос или найдите в интернете", 14);
+        prompt.addView(promptText, new LinearLayout.LayoutParams(0, dp(52), 1));
+        prompt.addView(iconButton("search", "Найти", theme.accent(), () -> {
+            String q = promptText.getText().toString().trim();
+            if (!q.isEmpty()) { saveAiQuery(q); goHome(); homeAddress.setText(q); submit(homeAddress); }
+        }), linear(46, 46));
+        panel.addView(prompt, linear(-1, 54));
+        addSpace(panel, 12);
+        LinearLayout tools = row();
+        tools.addView(chip("history", "История ИИ", () -> showAiHistory()), linear(-2, 38));
+        Spinner filter = new Spinner(this);
+        String[] filters = {"Все компании", "DeepSeek", "OpenAI", "Anthropic", "Google", "Perplexity", "Moonshot"};
+        filter.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, filters));
+        tools.addView(filter, new LinearLayout.LayoutParams(0, dp(42), 1));
+        filter.setSelection(aiCompanyFilter + 1);
+        filter.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                if (aiCompanyFilter != position - 1) { aiCompanyFilter = position - 1; showAiDrawer(); }
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        panel.addView(tools, linear(-1, 42));
+        addSpace(panel, 10);
+        TextView details = label("Модели", 16, PAPER, true);
         panel.addView(details, linear(-1, -2));
         addSpace(panel, 16);
         for (int i = 0; i < PROVIDERS.length; i++) {
+            if (aiCompanyFilter >= 0 && i != aiCompanyFilter) continue;
             Provider provider = PROVIDERS[i];
             int index = i;
             LinearLayout choice = row();
@@ -546,10 +632,57 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             words.addView(label(provider.info(), 11, MUTED, false));
             choice.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
             choice.addView(new LineIcon(this, "chevron", theme.accent(), 16), linear(21, 36));
+            LinearLayout option = column();
+            option.addView(choice, linear(-1, 50));
+            LinearLayout features = row();
+            features.addView(chip("profile", "Войти и открыть чат", () -> openAi(index)), linear(-2, 34));
+            features.addView(chip("tools", "Фишки", () -> showProviderFeatures(index)), linear(-2, 34));
+            if (index == 0 || index == 1 || index == 3 || index == 4 || index == 5)
+                features.addView(chip("ai", "Размышление", () -> toast("Включите размышление на сайте выбранной модели")), linear(-2, 34));
+            option.addView(features, linear(-1, 38));
             makeButton(choice, provider.name(), () -> openAi(index));
-            panel.addView(choice, linear(-1, 61));
+            panel.addView(option, linear(-1, 88));
             addSpace(panel, 8);
         }
+        animateIn(overlay);
+    }
+
+    private void showProviderFeatures(int index) {
+        String[] descriptions = {"Разбор задач, код и пошаговый анализ.", "Голос, изображения и инструменты зависят от аккаунта.", "Проекты и артефакты доступны на сайте Claude.", "Интеграция сервисов Google и работа с файлами.", "Поиск в сети и ответы со ссылками.", "Длинный контекст и инструменты Kimi."};
+        new AlertDialog.Builder(this).setTitle(PROVIDERS[index].name()).setMessage(descriptions[index]).setPositiveButton("Понятно", null).show();
+    }
+
+    private void showAiHistory() {
+        LinearLayout panel = showPanel("История ИИ", false);
+        panel.addView(label("Запросы, введённые в RAMora, и открытые чаты. Переписку внутри сайтов ИИ хранит каждый сервис.", 14, MUTED, false), linear(-1, -2));
+        addSpace(panel, 10);
+        try {
+            JSONArray entries = new JSONArray(preferences.getString("ai_queries", "[]"));
+            for (int i = entries.length() - 1; i >= 0; i--) {
+                String query = entries.getString(i);
+                addAction(panel, "search", query, () -> { goHome(); homeAddress.setText(query); submit(homeAddress); });
+            }
+        } catch (JSONException ignored) {}
+        for (int i = 0; i < PROVIDERS.length; i++) {
+            BrowserEngine.Tab tab = aiTabs.get(i);
+            if (tab != null) { int index = i; addAction(panel, "ai", PROVIDERS[i].name() + (tab.title.isEmpty() ? " · чат" : " · " + tab.title), () -> displayProvider(index)); }
+        }
+        if (aiTabs.isEmpty()) panel.addView(label("Открытых ИИ-чатов пока нет", 14, MUTED, false), linear(-1, -2));
+    }
+
+    private void saveAiQuery(String query) {
+        try {
+            JSONArray old = new JSONArray(preferences.getString("ai_queries", "[]"));
+            JSONArray next = new JSONArray();
+            for (int i = Math.max(0, old.length() - 49); i < old.length(); i++) next.put(old.getString(i));
+            next.put(query);
+            preferences.edit().putString("ai_queries", next.toString()).apply();
+        } catch (JSONException ignored) {}
+    }
+
+    private void animateIn(View view) {
+        view.setAlpha(0f); view.setScaleX(.98f); view.setScaleY(.98f);
+        view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start();
     }
 
     private void showLibrary(boolean notes) {
@@ -708,24 +841,37 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void editNote(BrowserShelf.Note note) {
+        clearFocus();
+        closeOverlay();
+        overlay.setBackgroundColor(theme.base());
+        overlay.setOnClickListener(null);
+        overlay.setVisibility(View.VISIBLE);
+        LinearLayout editor = column();
+        editor.setPadding(dp(20), dp(12), dp(20), dp(18));
+        overlay.addView(editor, frame(-1, -1, Gravity.TOP));
+        LinearLayout header = row();
+        header.addView(iconButton("back", "К заметкам", theme.accent(), () -> showLibrary(true)), linear(48, 48));
+        header.addView(label(note == null ? "Новая заметка" : "Редактор заметки", 22, PAPER, true), new LinearLayout.LayoutParams(0, dp(48), 1));
+        editor.addView(header, linear(-1, 52));
+        addSpace(editor, 18);
         EditText text = new EditText(this);
         text.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         text.setGravity(Gravity.TOP | Gravity.START);
-        text.setMinLines(4);
-        text.setMaxLines(10);
+        text.setTextColor(PAPER);
+        text.setHintTextColor(MUTED);
+        text.setTextSize(17);
+        text.setPadding(dp(18), dp(18), dp(18), dp(18));
+        text.setBackground(shape(theme.panel(), 20, theme.stroke()));
         text.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(12000)});
         text.setHint("Текст заметки");
         if (note != null) text.setText(note.text());
-        LinearLayout form = column();
-        form.setPadding(dp(20), 0, dp(20), 0);
-        form.addView(text, linear(-1, -2));
-        new AlertDialog.Builder(this).setTitle(note == null ? "Новая заметка" : "Редактировать заметку")
-                .setView(form).setNegativeButton("Отмена", null)
-                .setPositiveButton("Сохранить", (dialog, which) -> {
+        editor.addView(text, new LinearLayout.LayoutParams(-1, 0, 1));
+        addSpace(editor, 14);
+        addAction(editor, "note", "Сохранить заметку", () -> {
                     String value = text.getText().toString().trim();
                     if (!value.isEmpty()) shelf.saveNote(note, value);
                     showLibrary(true);
-                }).show();
+                });
     }
 
     private void showTools() {
@@ -872,12 +1018,22 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void showProfile() {
         LinearLayout panel = showPanel("Профиль", false);
+        addAction(panel, "tools", "Настройки", this::showSettings);
         addAction(panel, "profile", "Входы на сайтах", this::showSiteAccounts);
+        addAction(panel, "globe", "О RAMora", () -> new AlertDialog.Builder(this)
+                .setTitle("RAMora").setMessage("Android-браузер на Mozilla GeckoView. GeckoView отвечает за загрузку и отображение сайтов, cookies, вкладки и историю веб-страниц. Интерфейс, видеофон, заметки, настройки и выбор ИИ-сервисов сделаны в приложении RAMora. Исходный код опубликован на GitHub.")
+                .setNegativeButton("Закрыть", null)
+                .setPositiveButton("Исходный код", (dialog, which) -> openSite("https://github.com/RipIDX/RAMora", true)).show());
+    }
+
+    private void showSettings() {
+        LinearLayout panel = showPanel("Настройки", false);
         addAction(panel, "shield", "Cookie и данные сайтов", this::showCookieSettings);
         addAction(panel, "video", "Кастомизация", this::showCustomization);
-        addAction(panel, "globe", "О RAMora", () -> new AlertDialog.Builder(this)
-                .setTitle("RAMora 0.4.0").setMessage("Браузер для Android на движке Mozilla GeckoView.")
-                .setPositiveButton("Готово", null).show());
+        addAction(panel, "tabs", "Вкладки", this::showTabs);
+        addAction(panel, "history", "История браузера", () -> showLibrary(false));
+        addAction(panel, "note", "Заметки", () -> showLibrary(true));
+        addAction(panel, "tools", "Утилиты", this::showTools);
     }
 
     private void showSiteAccounts() {
@@ -1063,13 +1219,9 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void applyBrandIcon() {
         brandSlot.removeAllViews();
-        if (customIcon == null) {
-            LineIcon icon = new LineIcon(this, "logo", theme.base(), 20);
-            icon.setBackground(shape(theme.accent(), 11, 0));
-            brandSlot.addView(icon, frame(-1, -1, Gravity.CENTER));
-        } else {
-            brandSlot.addView(iconPreview(), frame(-1, -1, Gravity.CENTER));
-        }
+        LineIcon icon = new LineIcon(this, "logo", theme.base(), 20);
+        icon.setBackground(shape(theme.accent(), 11, 0));
+        brandSlot.addView(icon, frame(-1, -1, Gravity.CENTER));
     }
 
     private ImageView iconPreview() {
@@ -1140,7 +1292,6 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     customIcon = bitmap;
-                    applyBrandIcon();
                     showIconSettings();
                     pinCustomIcon();
                 });
@@ -1158,7 +1309,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void showWallpaperSettings() {
         LinearLayout panel = showPanel("Видеофон", false);
-        panel.addView(label("Выберите видео из файлов телефона. Оно будет играть на главной без звука.", 14, MUTED, false));
+        panel.addView(label("Выберите видео из файлов телефона. Перед установкой настройте положение кадра; на главной видео заполняет весь экран без звука.", 14, MUTED, false));
         addSpace(panel, 15);
         addAction(panel, "video", videoUri == null ? "Выбрать видео" : "Заменить видео", () -> {
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*")
@@ -1185,6 +1336,8 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         overlay.setBackgroundColor(0xa0000b05);
         overlay.setOnClickListener(view -> closeOverlay());
         overlay.setVisibility(View.VISIBLE);
+        overlay.setAlpha(0f);
+        overlay.animate().alpha(1f).setDuration(160).start();
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(side);
         scroll.setBackground(shape(theme.panel(), 24, theme.stroke()));
@@ -1209,6 +1362,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void closeOverlay() {
         if (overlay.getVisibility() != View.VISIBLE) return;
+        overlay.animate().cancel();
         overlay.setVisibility(View.GONE);
         overlay.removeAllViews();
         if (libraryOpen) {
@@ -1381,6 +1535,36 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         updateControls();
     }
 
+    private void showVideoCrop(Uri uri) {
+        LinearLayout panel = showPanel("Обрезка видео", false);
+        panel.addView(label("Подгоните кадр для экрана", 16, PAPER, true));
+        VideoView preview = new VideoView(this);
+        preview.setVideoURI(uri);
+        preview.setOnPreparedListener(player -> { player.setLooping(true); player.setVolume(0, 0); preview.start(); });
+        panel.addView(preview, linear(-1, 250));
+        SeekBar horizontal = cropSlider(panel, "Горизонтально", 50);
+        SeekBar vertical = cropSlider(panel, "Вертикально", 50);
+        SeekBar scale = cropSlider(panel, "Увеличение", 0);
+        addAction(panel, "video", "Применить видеофон", () -> {
+            preferences.edit().putFloat("videoX", (horizontal.getProgress() - 50) / 50f)
+                    .putFloat("videoY", (vertical.getProgress() - 50) / 50f)
+                    .putFloat("videoZoom", 1 + scale.getProgress() / 100f).apply();
+            video.setCrop(preferences.getFloat("videoX", 0), preferences.getFloat("videoY", 0), preferences.getFloat("videoZoom", 1));
+            preview.stopPlayback();
+            saveVideo(uri);
+            goHome();
+        });
+    }
+
+    private SeekBar cropSlider(LinearLayout panel, String title, int value) {
+        panel.addView(label(title, 13, MUTED, false));
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(100);
+        bar.setProgress(value);
+        panel.addView(bar, linear(-1, 42));
+        return bar;
+    }
+
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
@@ -1397,8 +1581,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         } else if (request == VIDEO_PICKER && result == RESULT_OK && data != null && data.getData() != null) {
             try {
                 getContentResolver().takePersistableUriPermission(data.getData(), Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                saveVideo(data.getData());
-                goHome();
+                showVideoCrop(data.getData());
             } catch (SecurityException exception) {
                 toast("Не удалось сохранить доступ к видео");
             }

@@ -30,7 +30,15 @@ final class BrowserAppearance {
         new Theme("Лавандовый", "LauncherLavender", R.drawable.ramora_icon_lavender, 0xffc7adff,
                 0xff150f22, 0xff211831, 0xff2b2240, 0xff514271),
         new Theme("Янтарный", "LauncherAmber", R.drawable.ramora_icon_amber, 0xffffce77,
-                0xff1a130a, 0xff271d11, 0xff33271a, 0xff5d4931)
+                0xff1a130a, 0xff271d11, 0xff33271a, 0xff5d4931),
+        new Theme("Красный", "LauncherRed", R.drawable.ramora_icon_red, 0xffff7783,
+                0xff1d0b0e, 0xff301419, 0xff402027, 0xff743743),
+        new Theme("Оранжевый", "LauncherOrange", R.drawable.ramora_icon_orange, 0xffffac70,
+                0xff201008, 0xff321c10, 0xff43291b, 0xff79513a),
+        new Theme("Жёлтый", "LauncherYellow", R.drawable.ramora_icon_yellow, 0xffffe376,
+                0xff1c1909, 0xff2d2812, 0xff3b351b, 0xff6c6234),
+        new Theme("Индиго", "LauncherIndigo", R.drawable.ramora_icon_indigo, 0xffa3aaff,
+                0xff101126, 0xff1a1d38, 0xff26294b, 0xff464c82)
     };
 
     private static final String SHORTCUT_ID = "ramora_custom";
@@ -101,14 +109,24 @@ final class BrowserAppearance {
         if (manager == null || !manager.isRequestPinShortcutSupported()) return false;
         ShortcutInfo shortcut = shortcut(Icon.createWithBitmap(bitmap));
         for (ShortcutInfo pinned : manager.getPinnedShortcuts()) {
-            if (SHORTCUT_ID.equals(pinned.getId())) return manager.updateShortcuts(Collections.singletonList(shortcut));
+            if (SHORTCUT_ID.equals(pinned.getId())) {
+                boolean updated = manager.updateShortcuts(Collections.singletonList(shortcut));
+                if (updated) hideLauncherAliases();
+                return updated;
+            }
         }
         return manager.requestPinShortcut(shortcut, null);
     }
 
     void resetCustomIcon(Theme theme) {
         iconFile.delete();
+        selectLauncherTheme(theme);
         updatePinnedIcon(Icon.createWithResource(context, theme.icon()));
+    }
+
+    private void hideLauncherAliases() {
+        PackageManager manager = context.getPackageManager();
+        for (Theme theme : THEMES) setAlias(manager, theme, PackageManager.COMPONENT_ENABLED_STATE_DISABLED);
     }
 
     private void updatePinnedIcon(Icon icon) {

@@ -16,6 +16,7 @@ final class VideoWallpaper extends TextureView implements TextureView.SurfaceTex
     private MediaPlayer player;
     private Surface surface;
     private boolean released;
+    private float offsetX, offsetY, zoom = 1f;
 
     VideoWallpaper(Context context, Runnable onError) {
         super(context);
@@ -40,6 +41,13 @@ final class VideoWallpaper extends TextureView implements TextureView.SurfaceTex
     void dispose() {
         released = true;
         play(null);
+    }
+
+    void setCrop(float x, float y, float scale) {
+        offsetX = Math.max(-1f, Math.min(1f, x));
+        offsetY = Math.max(-1f, Math.min(1f, y));
+        zoom = Math.max(1f, Math.min(2f, scale));
+        if (player != null) crop(player);
     }
 
     private void prepare(SurfaceTexture texture) {
@@ -93,8 +101,11 @@ final class VideoWallpaper extends TextureView implements TextureView.SurfaceTex
         float videoRatio = (float) ready.getVideoWidth() / ready.getVideoHeight();
         float viewRatio = (float) getWidth() / getHeight();
         Matrix matrix = new Matrix();
-        matrix.setScale(Math.max(1f, videoRatio / viewRatio),
-                Math.max(1f, viewRatio / videoRatio), getWidth() / 2f, getHeight() / 2f);
+        float sx = Math.max(1f, videoRatio / viewRatio) * zoom;
+        float sy = Math.max(1f, viewRatio / videoRatio) * zoom;
+        matrix.setScale(sx, sy, getWidth() / 2f, getHeight() / 2f);
+        matrix.postTranslate(offsetX * (sx - 1f) * getWidth() / 2f,
+                offsetY * (sy - 1f) * getHeight() / 2f);
         setTransform(matrix);
     }
 
