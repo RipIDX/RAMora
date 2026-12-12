@@ -49,6 +49,8 @@ import android.widget.Toast;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import org.xmlpull.v1.XmlPullParser;
 import android.util.Xml;
 import java.math.BigDecimal;
@@ -119,6 +121,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private boolean economy, resumed, lowMemoryVideo, fullScreen;
     private boolean showHome = true;
     private boolean aiHistoryOpen;
+    private Runnable suggestionsTask;
     private int aiCompanyFilter = -1;
     private PromptDelegate.FilePrompt filePrompt;
     private GeckoResult<PromptDelegate.PromptResponse> fileResult;
@@ -295,6 +298,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         homeAddress.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (suggestionsTask != null) homeAddress.removeCallbacks(suggestionsTask);
                 suggestions.removeAllViews();
                 String query = s.toString().trim().toLowerCase(Locale.ROOT);
                 if (query.length() < 2) return;
@@ -306,6 +310,8 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
                     if (++found == 4) break;
                 }
                 addAction(suggestions, "search", "Искать: " + s, () -> submit(homeAddress));
+                suggestionsTask = () -> loadSearchSuggestions(query, suggestions);
+                homeAddress.postDelayed(suggestionsTask, 350);
             }
             @Override public void afterTextChanged(Editable s) {}
         });
@@ -319,6 +325,31 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         addNewsCards(newsList);
         loadNews(newsList);
         homeTabs = column(); // вкладки доступны только в отдельном разделе
+    }
+
+    private void loadSearchSuggestions(String query, LinearLayout list) {
+        new Thread(() -> {
+            try {
+                String encoded = URLEncoder.encode(query, StandardCharsets.UTF_8);
+                HttpURLConnection connection = (HttpURLConnection) new URL("https://suggestqueries.google.com/complete/search?client=firefox&q=" + encoded).openConnection();
+                connection.setConnectTimeout(3500);
+                connection.setReadTimeout(3500);
+                String data;
+                try (java.io.InputStream stream = connection.getInputStream()) {
+                    data = new String(stream.readNBytes(8192), StandardCharsets.UTF_8);
+                } finally { connection.disconnect(); }
+                JSONArray matches = new JSONArray(data).getJSONArray(1);
+                runOnUiThread(() -> {
+                    if (!homeAddress.getText().toString().trim().equalsIgnoreCase(query)) return;
+                    for (int i = 0; i < Math.min(4, matches.length()); i++) {
+                        String suggestion = matches.optString(i);
+                        if (!suggestion.isEmpty()) addAction(list, "search", suggestion, () -> { homeAddress.setText(suggestion); submit(homeAddress); });
+                    }
+                });
+            } catch (Exception ignored) {
+                // Local history suggestions remain available without network access.
+            }
+        }, "RAMora suggestions").start();
     }
 
     private void addNewsCards(LinearLayout content) {
