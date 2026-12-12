@@ -31,6 +31,7 @@ final class BrowserEngine {
         String title = "";
         String lastVisitedUrl;
         final int provider;
+        boolean privateMode;
         GeckoSession session;
         GeckoSession.SessionState state;
         boolean canGoBack;
@@ -132,7 +133,7 @@ final class BrowserEngine {
     private void withPageFonts(Runnable action) {
         int mode = context.getSharedPreferences("browser", Context.MODE_PRIVATE)
                 .getInt(BrowserPageFonts.MODE_KEY, BrowserPageFonts.SITE);
-        if (mode == BrowserPageFonts.SITE || fontsReady == null) action.run();
+        if (fontsReady == null) action.run();
         else fontsReady.accept(ignored -> action.run());
     }
 
@@ -187,6 +188,7 @@ final class BrowserEngine {
     private void open(Tab tab) {
         GeckoRuntime geckoRuntime = runtime();
         GeckoSession session = new GeckoSession(new GeckoSessionSettings.Builder()
+                .usePrivateMode(tab.privateMode)
                 .useTrackingProtection(true)
                 .build());
         tab.session = session;

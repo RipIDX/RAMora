@@ -53,7 +53,9 @@ final class BrowserPageFonts {
 
     GeckoResult<Void> connect(WebExtensionController extensions) {
         return extensions.ensureBuiltIn("resource://android/assets/page-fonts/", EXTENSION_ID)
-                .accept(extension -> extension.setMessageDelegate(new WebExtension.MessageDelegate() {
+                .then(extension -> extensions.setAllowedInPrivateBrowsing(extension, true))
+                .accept(extension -> {
+                    extension.setMessageDelegate(new WebExtension.MessageDelegate() {
                     @Override
                     public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
                         if (!NATIVE_APP.equals(app) || !"page-font".equals(message)
@@ -67,7 +69,8 @@ final class BrowserPageFonts {
                         WORKER.execute(() -> result.complete(currentFont()));
                         return result;
                     }
-                }, NATIVE_APP), error -> android.util.Log.w("RAMora", "Could not install page fonts", error));
+                }, NATIVE_APP);
+                }, error -> android.util.Log.w("RAMora", "Could not install page fonts", error));
     }
 
     boolean hasImportedFont() {

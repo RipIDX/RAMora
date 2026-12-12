@@ -128,6 +128,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private int selectedAi;
     private String selectedModel = "Авто";
     private String aiDraft = "";
+    private String notesQuery = "";
     private Runnable overlayBack;
     private int aiCompanyFilter = -1;
     private PromptDelegate.FilePrompt filePrompt;
@@ -340,6 +341,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void loadSearchSuggestions(String query, LinearLayout list) {
+        if (selected != null && selected.privateMode) return;
         if (!preferences.getBoolean("suggestions", true)) return;
         new Thread(() -> {
             try {
@@ -556,11 +558,16 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private boolean addTab(String url) {
+        return addTab(url, selected != null && selected.privateMode);
+    }
+
+    private boolean addTab(String url, boolean privateMode) {
         if (tabs.size() >= MAX_TABS) {
             toast("Закройте одну из вкладок");
             return false;
         }
         selected = new BrowserEngine.Tab(url, -1);
+        selected.privateMode = privateMode;
         tabs.add(selected);
         return true;
     }
@@ -655,7 +662,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     @Override
     public void changed(BrowserEngine.Tab tab) {
         if (tab == current) updateControls();
-        if (tab.provider == -1 && tab.progress == 100) {
+        if (tab.provider == -1 && !tab.privateMode && tab.progress == 100) {
             persistTabs();
             if (tab.url.equals(tab.lastVisitedUrl) && !tab.title.isEmpty()) {
                 shelf.updateTitle(tab.url, tab.title);
@@ -665,14 +672,14 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     @Override
     public void pageLoaded(BrowserEngine.Tab tab) {
-        if (tab.provider >= 0) return;
+        if (tab.provider >= 0 || tab.privateMode) return;
         tab.lastVisitedUrl = tab.url;
         shelf.visit(tab.url, tab.title);
     }
 
     @Override
     public void openPopup(BrowserEngine.Tab parent, String location) {
-        if (parent == current) openSite(location, true);
+        if (parent == current && addTab(location, parent.privateMode)) display(selected, true);
     }
 
     @Override
@@ -918,6 +925,15 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             });
             renderHistory(list);
         } else {
+            EditText searchNotes = address("Поиск по заметкам", 15);
+            searchNotes.setText(notesQuery);
+            searchNotes.setBackground(shape(theme.tile(), 15, theme.stroke()));
+            screen.addView(searchNotes, linear(-1, 48));
+            searchNotes.addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                public void onTextChanged(CharSequence s, int start, int before, int count) { notesQuery = s.toString(); renderNotes(list); }
+                public void afterTextChanged(Editable text) {}
+            });
             renderNotes(list);
         }
 
@@ -972,7 +988,9 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void renderNotes(LinearLayout list) {
+        list.removeAllViews();
         for (BrowserShelf.Note note : shelf.notes()) {
+            if (!note.text().toLowerCase(Locale.ROOT).contains(notesQuery.trim().toLowerCase(Locale.ROOT))) continue;
             String[] lines = note.text().split("\n", 2);
             String title = lines[0];
             String detail = lines.length > 1 ? lines[1] : android.text.format.DateFormat
@@ -986,7 +1004,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
                             }).show());
         }
         if (list.getChildCount() == 0) {
-            list.addView(label("Здесь будут ваши заметки", 15, MUTED, false), linear(-1, -2));
+            list.addView(label(notesQuery.isEmpty() ? "Здесь будут ваши заметки" : "Заметки не найдены", 15, MUTED, false), linear(-1, -2));
             addSpace(list, 12);
         }
         addAction(list, "plus", "Создать заметку", () -> editNote(null));
@@ -1126,6 +1144,10 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             {"Такси", "https://taxi.yandex.ru/"}, {"Телепрограмма", "https://tv.yandex.ru/"},
             {"Исполнители", "https://uslugi.yandex.ru/"}
         };
+        java.util.Set<String> hidden = preferences.getStringSet("hiddenServices", java.util.Collections.emptySet());
+        services = java.util.Arrays.stream(services).filter(service -> !hidden.contains(service[1])).toArray(String[][]::new);
+        panel.addView(label("Удерживайте значок, чтобы удалить сервис", 12, MUTED, false));
+        addSpace(panel, 8);
         for (int i = 0; i < services.length; i += 4) {
             LinearLayout line = row();
             for (int j = i; j < Math.min(i + 4, services.length); j++) {
@@ -1137,6 +1159,15 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
                 TextView caption = label(name, 11, PAPER, false); caption.setGravity(Gravity.CENTER);
                 cell.addView(caption, linear(-1, 30));
                 makeButton(cell, name, () -> openSite(url, true));
+                cell.setOnLongClickListener(view -> {
+                    new RamoraDialog(this, theme).setTitle("Удалить «" + name + "»?")
+                            .setMessage("Сервис исчезнет из меню браузера.").setNegativeButton("Отмена", null)
+                            .setPositiveButton("Удалить", (dialog, which) -> {
+                                java.util.Set<String> removed = new java.util.HashSet<>(preferences.getStringSet("hiddenServices", java.util.Collections.emptySet()));
+                                removed.add(url); preferences.edit().putStringSet("hiddenServices", removed).apply(); showTools();
+                            }).show();
+                    return true;
+                });
                 line.addView(cell, new LinearLayout.LayoutParams(0, dp(86), 1));
             }
             panel.addView(line, linear(-1, 86));
@@ -1149,6 +1180,9 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             }
         } catch (JSONException ignored) {}
         addAction(panel, "plus", "Добавить свой сервис", this::addCustomService);
+        if (!hidden.isEmpty()) addAction(panel, "refresh", "Восстановить удалённые сервисы", () -> {
+            preferences.edit().remove("hiddenServices").apply(); showTools();
+        });
     }
 
     private void addCustomService() {
@@ -1281,7 +1315,10 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void showTabs() {
         LinearLayout panel = showPanel("Вкладки", false);
-        addAction(panel, "plus", "Новая вкладка", this::startNewTab);
+        addAction(panel, "plus", "Новая вкладка", () -> { selected = null; startNewTab(); });
+        addAction(panel, "shield", "Новая приватная вкладка", () -> {
+            if (addTab("about:blank", true)) { goHome(); homeAddress.requestFocus(); toast("Приватная вкладка: история и вкладка не сохраняются"); }
+        });
         addAction(panel, "tools", "Утилиты", this::showTools);
         if (tabs.isEmpty()) panel.addView(label("Открытых вкладок пока нет", 14, MUTED, false));
         for (int i = tabs.size() - 1; i >= 0; i--) {
@@ -1297,7 +1334,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         String host = Uri.parse(tab.url).getHost();
         String caption = tab.title.isEmpty() ? host : tab.title;
         LinearLayout words = column();
-        TextView name = label(caption, 15, PAPER, true);
+        TextView name = label((tab.privateMode ? "◈ Приватная · " : "") + caption, 15, PAPER, true);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.END);
         words.addView(name, linear(-1, -2));
@@ -1836,6 +1873,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private void persistTabs() {
         JSONArray storage = new JSONArray();
         for (BrowserEngine.Tab tab : tabs) {
+            if (tab.privateMode) continue;
             JSONObject entry = new JSONObject();
             try {
                 entry.put("url", tab.url);
@@ -1845,8 +1883,13 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             }
             storage.put(entry);
         }
-        preferences.edit().putString("tabs", storage.toString())
-                .putInt("selected", tabs.indexOf(selected)).apply();
+        int selectedIndex = -1, regularIndex = 0;
+        for (BrowserEngine.Tab tab : tabs) {
+            if (tab.privateMode) continue;
+            if (tab == selected) selectedIndex = regularIndex;
+            regularIndex++;
+        }
+        preferences.edit().putString("tabs", storage.toString()).putInt("selected", selectedIndex).apply();
     }
 
     private void trimSessions(int keep) {

@@ -1,15 +1,17 @@
 {
   "manifest_version": 2,
   "name": "RAMora Page Fonts",
-  "version": "1.0",
+  "version": "1.1",
   "browser_specific_settings": {
     "gecko": { "id": "page-fonts@ramora.local" }
   },
-  "background": { "scripts": ["page-fonts.js"] },
+  "background": { "scripts": ["ad-block.js", "page-fonts.js"] },
   "permissions": [
     "geckoViewAddons",
     "nativeMessaging",
     "webNavigation",
+    "webRequest",
+    "webRequestBlocking",
     "http://*/*",
     "https://*/*"
   ]
