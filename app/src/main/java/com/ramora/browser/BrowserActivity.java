@@ -113,6 +113,10 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private LinearLayout toolbar, aiHeader, navigation, homeTabs;
     private LinearLayout homeNews;
     private WeatherWidget weather;
+    private int newsRequest;
+    private String lastNewsStatus = "Проверка лент ещё не завершена";
+    private String lastDiagnostics = "Диагностика ещё не запускалась";
+    private boolean diagnosticsRunning;
     private ImageView wallpaperPhoto;
     private EditText homeAddress, webAddress;
     private ProgressBar loading;
@@ -335,6 +339,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         addSpace(content, 24);
 
         weather = new WeatherWidget(this, theme);
+        weather.onCountryChanged(() -> { if (homeNews != null) loadNews(homeNews); });
         weather.setTextColor(PAPER); weather.setBackground(shape(theme.tile(), 16, theme.stroke()));
         content.addView(weather, linear(-1, -2));
         addSpace(content, 16);
@@ -382,93 +387,73 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(requestCode, permissions, grants);
         if (requestCode == 88 && weather != null) {
-            if (grants.length > 0 && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) weather.refresh();
+            if (checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) weather.refresh();
             else weather.setText("Погода · геолокация не разрешена");
         }
     }
 
     private void addNewsCards(LinearLayout content) {
-        content.addView(label("Российские СМИ", 22, PAPER, true), linear(-1, 40));
-        String[][] news = {
-            {"Наука", "Открытия и исследования", "https://naked-science.ru/"},
-            {"Технологии", "Новости устройств и цифрового мира", "https://www.ixbt.com/news/"},
-            {"Культура", "Кино, музеи и искусство", "https://www.culture.ru/news"}
-        };
-        for (String[] item : news) {
-            LinearLayout card = column();
-            card.setPadding(dp(14), dp(12), dp(14), dp(12));
-            card.setBackground(clickBackground(theme.panel(), 16, theme.stroke()));
-            card.addView(label(item[0], 16, theme.accent(), true));
-            addSpace(card, 5);
-            card.addView(label(item[1], 14, PAPER, false));
-            makeButton(card, "Открыть: " + item[0], () -> openSite(item[2], true));
-            content.addView(card, linear(-1, 76));
-            addSpace(content, 8);
+        renderNews(content, NewsService.country(this), new ArrayList<>());
+    }
+
+    private void renderNews(LinearLayout list, String country, java.util.List<NewsService.Article> articles) {
+        list.removeAllViews();
+        for (boolean local : new boolean[]{true, false}) {
+            addSpace(list, 10);
+            list.addView(label(local ? NewsService.label(country) : "Мировые новости", 22, PAPER, true), linear(-1, 44));
+            int shown = 0;
+            for (NewsService.Article item : articles) {
+                if (item.local() != local) continue;
+                LinearLayout card = column(); card.setPadding(dp(14), dp(12), dp(14), dp(12));
+                card.setBackground(clickBackground(theme.panel(), 16, theme.stroke()));
+                card.addView(label(item.source(), 12, theme.accent(), true)); addSpace(card, 5);
+                card.addView(label(item.title(), 16, PAPER, true));
+                makeButton(card, item.title(), () -> openSite(item.url(), true));
+                list.addView(card, linear(-1, -2)); addSpace(list, 8); shown++;
+            }
+            if (shown == 0) {
+                list.addView(label("Лента загружается или недоступна. Можно открыть СМИ:", 12, MUTED, false));
+                for (NewsService.Source source : NewsService.sources(country)) if (source.local() == local)
+                    addAction(list, "globe", source.name(), () -> openSite(source.home(), true));
+            }
         }
-        content.addView(label("Мировые новости", 22, PAPER, true), linear(-1, 40));
-        addAction(content, "globe", "NASA · открытия и космос", () -> openSite("https://www.nasa.gov/news/", true));
-        addAction(content, "globe", "BBC · наука и природа", () -> openSite("https://www.bbc.com/news/science_and_environment", true));
     }
 
     private void loadNews(LinearLayout list) {
         if (!preferences.getBoolean("newsEnabled", true)) return;
+        String country = NewsService.country(this);
+        int request = ++newsRequest;
+        ArrayList<NewsService.Article> cached = new ArrayList<>();
+        try {
+            JSONArray entries = new JSONArray(preferences.getString("newsCache_" + country, "[]"));
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject item = entries.getJSONObject(i);
+                if (BrowserEngine.isWebUrl(item.optString("url"))) cached.add(new NewsService.Article(item.getString("source"), item.getString("title"), item.getString("url"), item.getBoolean("local")));
+            }
+        } catch (JSONException ignored) {}
+        renderNews(list, country, cached);
         new Thread(() -> {
-            ArrayList<String[]> items = new ArrayList<>();
-            String[][] feeds = {{"Naked Science", "https://naked-science.ru/feed", "Российские СМИ"}, {"iXBT", "https://www.ixbt.com/export/news.rss", "Российские СМИ"},
-                    {"NASA", "https://www.nasa.gov/feed/", "Мировые новости"}, {"BBC Science", "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml", "Мировые новости"}};
-            for (String[] feed : feeds) {
-                HttpURLConnection connection = null;
-                try {
-                    connection = (HttpURLConnection) new URL(feed[1]).openConnection();
-                    connection.setConnectTimeout(5000);
-                    connection.setReadTimeout(5000);
-                    XmlPullParser parser = Xml.newPullParser();
-                    parser.setInput(connection.getInputStream(), null);
-                    String title = null, link = null;
-                    boolean inItem = false;
-                    int count = 0;
-                    int event;
-                    while ((event = parser.next()) != XmlPullParser.END_DOCUMENT && count < 4) {
-                        if (event == XmlPullParser.START_TAG) {
-                            String tag = parser.getName();
-                            if ("item".equalsIgnoreCase(tag)) { inItem = true; title = null; link = null; }
-                            else if (inItem && "title".equalsIgnoreCase(tag)) title = parser.nextText();
-                            else if (inItem && "link".equalsIgnoreCase(tag)) link = parser.nextText();
-                        } else if (event == XmlPullParser.END_TAG && "item".equalsIgnoreCase(parser.getName())) {
-                            if (title != null && link != null && BrowserEngine.isWebUrl(link)) { items.add(new String[]{feed[0], title, link, feed[2]}); count++; }
-                            inItem = false;
-                        }
-                    }
-                } catch (Exception ignored) {
-                    // Keep the source cards when a feed cannot be reached.
-                } finally { if (connection != null) connection.disconnect(); }
+            java.util.Map<NewsService.Source, NewsService.Feed> feeds = NewsService.fetch(country);
+            ArrayList<NewsService.Article> fresh = new ArrayList<>();
+            StringBuilder status = new StringBuilder("Регион: " + country + "\n");
+            for (java.util.Map.Entry<NewsService.Source, NewsService.Feed> entry : feeds.entrySet()) {
+                fresh.addAll(entry.getValue().articles());
+                status.append(entry.getKey().name()).append(": ").append(entry.getValue().status()).append("\n");
+                if (entry.getValue().articles().isEmpty()) for (NewsService.Article article : cached)
+                    if (article.source().equals(entry.getKey().name())) fresh.add(article);
             }
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed() || items.isEmpty()) return;
-                list.removeAllViews();
-                for (String section : new String[]{"Российские СМИ", "Мировые новости"}) {
-                addSpace(list, 12); list.addView(label(section, 22, PAPER, true), linear(-1, 42));
-                int shown = 0;
-                for (String[] item : items) {
-                    if (!item[3].equals(section)) continue;
-                    shown++;
-                    LinearLayout card = column();
-                    card.setPadding(dp(14), dp(12), dp(14), dp(12));
-                    card.setBackground(clickBackground(theme.panel(), 16, theme.stroke()));
-                    card.addView(label(item[0], 12, theme.accent(), true));
-                    addSpace(card, 5);
-                    card.addView(label(item[1], 16, PAPER, true));
-                    makeButton(card, item[1], () -> openSite(item[2], true));
-                    list.addView(card, linear(-1, -2));
-                    addSpace(list, 8);
+                if (isFinishing() || isDestroyed() || request != newsRequest) return;
+                lastNewsStatus = status.toString();
+                renderNews(list, country, fresh);
+                JSONArray entries = new JSONArray();
+                for (NewsService.Article article : fresh) {
+                    try { entries.put(new JSONObject().put("source", article.source()).put("title", article.title()).put("url", article.url()).put("local", article.local())); }
+                    catch (JSONException ignored) {}
                 }
-                if (shown == 0) {
-                    String url = section.equals("Российские СМИ") ? "https://www.ixbt.com/news/" : "https://www.nasa.gov/news/";
-                    addAction(list, "globe", "Лента недоступна · открыть источник", () -> openSite(url, true));
-                }
-                }
+                preferences.edit().putString("newsCache_" + country, entries.toString()).apply();
             });
-        }, "RAMora news").start();
+        }, "RAMora regional news").start();
     }
 
     private TextView addNav(String icon, String caption, Runnable action, boolean accent) {
@@ -1518,7 +1503,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showAbout() {
-        new RamoraDialog(this, theme).setTitle("RAMora 1.0 · Бета 5")
+        new RamoraDialog(this, theme).setTitle("RAMora 1.0 · Бета 6")
                 .setMessage("Android-браузер на движке Mozilla GeckoView. Интерфейс, видеофон, заметки, настройки и выбор ИИ-сервисов разработаны для RAMora. Сервисы Google и ИИ открываются на официальных сайтах; вход выполняется в них.")
                 .setNegativeButton("Закрыть", null)
                 .setPositiveButton("Исходный код", (dialog, which) -> openSite("https://github.com/RipIDX/RAMora", true)).show();
@@ -1534,6 +1519,14 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void showAdvancedSettings() {
         LinearLayout panel = fullScreenPanel("Глубокие настройки", this::showSettings);
+        LinearLayout developerActions = column();
+        addSettingSwitch(panel, "Режим разработчика", "Показывать диагностику и технические инструменты", "developerMode", false, () -> {
+            developerActions.setVisibility(preferences.getBoolean("developerMode", false) ? View.VISIBLE : View.GONE);
+        });
+        addAction(developerActions, "tools", "Инструменты разработчика", this::showDeveloperTools);
+        developerActions.setVisibility(preferences.getBoolean("developerMode", false) ? View.VISIBLE : View.GONE);
+        panel.addView(developerActions, linear(-1, -2));
+        addAction(panel, "globe", "Регион новостей · " + new Locale("", NewsService.country(this)).getDisplayCountry(), this::chooseNewsCountry);
         panel.addView(label("Сайты и приватность", 19, PAPER, true));
         addSpace(panel, 10);
         addSettingSwitch(panel, "JavaScript на сайтах", "Отключение может нарушить работу чатов и других сайтов", "javascript", true, () -> engine.setJavaScriptEnabled(preferences.getBoolean("javascript", true)));
@@ -1554,6 +1547,90 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             if (enabled) loadNews(homeNews);
         });
         addSettingSwitch(panel, "Автовоспроизведение видеофона", "Проигрывать выбранное видео на главной", "videoAutoplay", true, this::updateVideo);
+    }
+
+    private void chooseNewsCountry() {
+        LinearLayout panel = showPanel("Страна новостей", false, this::showAdvancedSettings);
+        panel.addView(label("Автоматически: геолокация, затем мобильная сеть/SIM и регион Android. Можно выбрать страну вручную.", 13, MUTED, false));
+        String[][] regions = {{"Автоматически", ""}, {"Россия", "RU"}, {"Франция", "FR"}, {"Германия", "DE"}, {"Великобритания", "GB"}, {"США", "US"}, {"Испания", "ES"}, {"Италия", "IT"}, {"Япония", "JP"}, {"Бразилия", "BR"}};
+        for (String[] region : regions) addAction(panel, "globe", region[0], () -> {
+            preferences.edit().putString("newsCountry", region[1]).apply(); loadNews(homeNews); showAdvancedSettings();
+        });
+    }
+
+    private void showDeveloperTools() {
+        if (!preferences.getBoolean("developerMode", false)) return;
+        LinearLayout panel = fullScreenPanel("Инструменты разработчика", this::showAdvancedSettings);
+        panel.addView(label("Диагностика проверяет конкретные узлы и доступность сервисов. Она не гарантирует отсутствие всех ошибок интерфейса и сайтов.", 13, MUTED, false));
+        addSpace(panel, 12);
+        TextView report = label(lastDiagnostics, 13, PAPER, false); report.setTextIsSelectable(true);
+        addAction(panel, "shield", diagnosticsRunning ? "Проверка выполняется…" : "Проверить браузер на ошибки", () -> runDiagnostics(report));
+        addAction(panel, "copy", "Скопировать отчёт", () -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("RAMora diagnostics", lastDiagnostics)); toast("Отчёт скопирован");
+        });
+        addAction(panel, "refresh", "Перезагрузить ленты новостей", () -> { loadNews(homeNews); toast("Запущено обновление лент"); });
+        addAction(panel, "globe", "Состояние источников новостей", () -> new RamoraDialog(this, theme).setTitle("RSS-источники").setMessage(lastNewsStatus).setPositiveButton("Закрыть", null).show());
+        addAction(panel, "video", "Повторить определение погоды", () -> { weather.refresh(); toast("Запрошено местоположение"); });
+        addAction(panel, "tools", "Открыть сведения о приложении Android", () -> startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
+        addSpace(panel, 12); panel.addView(report, linear(-1, -2));
+    }
+
+    private void runDiagnostics(TextView output) {
+        if (diagnosticsRunning) return;
+        diagnosticsRunning = true;
+        output.setText("Проверяем настройки, хранилище, разрешения, RSS и погодный API…");
+        String country = NewsService.country(this);
+        String weatherStatus = weather.getText().toString();
+        String layoutStatus = root.getWidth() > 0 && root.getHeight() > 0 ? "OK" : "Не измерен";
+        new Thread(() -> {
+            StringBuilder report = new StringBuilder("RAMora · диагностика\nAndroid API " + android.os.Build.VERSION.SDK_INT + "\nРазметка корневого экрана: " + layoutStatus + "\n");
+            try {
+                for (String key : new String[]{"tabs", "customServices"}) new JSONArray(preferences.getString(key, "[]"));
+                SharedPreferences library = getSharedPreferences("library", MODE_PRIVATE);
+                for (String key : new String[]{"notes", "visits", "searches"}) new JSONArray(library.getString(key, "[]"));
+                report.append("OK · JSON настроек и библиотеки\n");
+            } catch (Exception error) { report.append("ОШИБКА · JSON: ").append(error.getClass().getSimpleName()).append("\n"); }
+            String template = BrowserSearch.selected(preferences).template();
+            report.append(BrowserSearch.valid(template) ? "OK · Шаблон поисковика\n" : "ОШИБКА · Шаблон поисковика\n");
+            java.io.File temporary = null;
+            try {
+                temporary = java.io.File.createTempFile("ramora-diag-", ".tmp", getCacheDir());
+                try (java.io.FileOutputStream stream = new java.io.FileOutputStream(temporary)) { stream.write(42); }
+                try (java.io.FileInputStream stream = new java.io.FileInputStream(temporary)) { if (stream.read() != 42) throw new IOException(); }
+                report.append("OK · Запись и чтение кэша\n");
+            } catch (Exception error) { report.append("ОШИБКА · Хранилище: ").append(error.getClass().getSimpleName()).append("\n"); }
+            finally { if (temporary != null) temporary.delete(); }
+            for (String asset : new String[]{"page-fonts/manifest.json", "page-fonts/page-fonts.js", "page-fonts/ad-block.js"}) {
+                try (java.io.InputStream input = getAssets().open(asset)) {
+                    report.append(input.read() >= 0 ? "OK · " : "ОШИБКА · Пустой ").append(asset).append("\n");
+                } catch (Exception error) { report.append("ОШИБКА · ").append(asset).append("\n"); }
+            }
+            boolean locationAllowed = checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            report.append("Геолокация: ").append(locationAllowed ? "разрешена" : "не разрешена").append("\n");
+            try { report.append("Провайдеры местоположения: ").append(getSystemService(android.location.LocationManager.class).getProviders(true)).append("\n"); }
+            catch (Exception error) { report.append("Провайдеры местоположения недоступны\n"); }
+            report.append("Погода на экране: ").append(weatherStatus).append("\nРегион СМИ: ").append(country).append("\n");
+            try {
+                java.util.Map<NewsService.Source, NewsService.Feed> feeds = NewsService.fetch(country);
+                for (java.util.Map.Entry<NewsService.Source, NewsService.Feed> entry : feeds.entrySet())
+                    report.append(entry.getKey().name()).append(": ").append(entry.getValue().status()).append("\n");
+            } catch (Exception error) { report.append("ОШИБКА · Новости: ").append(error.getClass().getSimpleName()).append("\n"); }
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL("https://api.open-meteo.com/v1/forecast?latitude=48.86&longitude=2.35&current=temperature_2m,weather_code").openConnection();
+                connection.setConnectTimeout(4500); connection.setReadTimeout(4500);
+                try (java.io.InputStream input = connection.getInputStream(); java.io.ByteArrayOutputStream data = new java.io.ByteArrayOutputStream()) {
+                    byte[] buffer = new byte[2048]; int count;
+                    while ((count = input.read(buffer)) != -1) { if (data.size() + count > 65536) throw new IOException(); data.write(buffer, 0, count); }
+                    JSONObject current = new JSONObject(data.toString("UTF-8")).getJSONObject("current");
+                    current.getDouble("temperature_2m"); current.getInt("weather_code");
+                    report.append("OK · API погоды (тестовый город Париж, без геолокации)\n");
+                }
+            } catch (Exception error) { report.append("ОШИБКА · API погоды: ").append(error.getClass().getSimpleName()).append("\n"); }
+            finally { if (connection != null) connection.disconnect(); }
+            report.append("Завершено. Проверки не охватывают все ошибки. Проверка разрешения не подтверждает получение координат; наличие скрипта не подтверждает блокировку рекламы.");
+            runOnUiThread(() -> { diagnosticsRunning = false; lastDiagnostics = report.toString(); if (!isDestroyed()) output.setText(lastDiagnostics); });
+        }, "RAMora diagnostics").start();
     }
 
     private void addSettingSwitch(LinearLayout panel, String title, String description, String key, boolean fallback, Runnable changed) {
