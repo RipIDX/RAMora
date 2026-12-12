@@ -72,6 +72,11 @@ final class BrowserEngine {
         if (runtime != null) runtime.getSettings().getContentBlocking().setCookieBehavior(behavior);
     }
 
+    void setJavaScriptEnabled(boolean enabled) {
+        runtime().getSettings().setJavaScriptEnabled(enabled);
+        if (current != null && current.session != null) current.session.reload();
+    }
+
     GeckoResult<Void> clearSiteData(String host, long flags) {
         StorageController storage = runtime().getStorageController();
         return host == null ? storage.clearData(flags) : storage.clearDataFromHost(host, flags);
@@ -172,6 +177,7 @@ final class BrowserEngine {
                     .cookieBehavior(cookieBehavior)
                     .build();
             GeckoRuntimeSettings settings = new GeckoRuntimeSettings.Builder()
+                    .javaScriptEnabled(context.getSharedPreferences("browser", Context.MODE_PRIVATE).getBoolean("javascript", true))
                     .remoteDebuggingEnabled(false)
                     .aboutConfigEnabled(false)
                     .loginAutofillEnabled(false)

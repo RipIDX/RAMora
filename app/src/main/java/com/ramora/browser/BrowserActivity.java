@@ -111,6 +111,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private BrowserEngine.Tab current;
     private FrameLayout root, home, webHost, overlay, brandSlot;
     private LinearLayout toolbar, aiHeader, navigation, homeTabs;
+    private LinearLayout homeNews;
     private ImageView wallpaperPhoto;
     private EditText homeAddress, webAddress;
     private ProgressBar loading;
@@ -152,7 +153,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         economy = preferences.getBoolean("economy", true);
         String savedVideo = preferences.getString("wallpaper", null);
         videoUri = savedVideo == null ? null : Uri.parse(savedVideo);
-        showAurora = preferences.getBoolean("aurora", true);
+        showAurora = true;
         cookieBehavior = preferences.getInt("cookieBehavior", CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS);
         restoreTabs();
         siteAccounts = new SiteAccounts(getApplicationContext());
@@ -334,6 +335,8 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         content.addView(label("Подборка мирных и общественно значимых новостей", 13, MUTED, false), linear(-1, 25));
         addSpace(content, 10);
         LinearLayout newsList = column();
+        homeNews = newsList;
+        newsList.setVisibility(preferences.getBoolean("newsEnabled", true) ? View.VISIBLE : View.GONE);
         content.addView(newsList, linear(-1, -2));
         addNewsCards(newsList);
         loadNews(newsList);
@@ -388,6 +391,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void loadNews(LinearLayout list) {
+        if (!preferences.getBoolean("newsEnabled", true)) return;
         new Thread(() -> {
             ArrayList<String[]> items = new ArrayList<>();
             String[][] feeds = {{"Наука", "https://naked-science.ru/feed"}, {"Технологии", "https://www.ixbt.com/export/news.rss"}};
@@ -552,6 +556,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void openSite(String url, boolean fresh) {
         if (clearingSiteData) return;
+        if (preferences.getBoolean("httpsOnly", false) && url.startsWith("http://")) url = "https://" + url.substring(7);
         if ((fresh || selected == null) && !addTab(url)) return;
         selected.url = url;
         selected.title = "";
@@ -673,7 +678,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     @Override
     public void pageLoaded(BrowserEngine.Tab tab) {
-        if (tab.provider >= 0 || tab.privateMode) return;
+        if (tab.provider >= 0 || tab.privateMode || !preferences.getBoolean("saveHistory", true)) return;
         tab.lastVisitedUrl = tab.url;
         shelf.visit(tab.url, tab.title);
     }
@@ -868,6 +873,11 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void animateIn(View view) {
+        if (view == overlay) {
+            overlay.setAlpha(1f); overlay.setScaleX(1f); overlay.setScaleY(1f);
+            if (overlay.getChildCount() == 0) return;
+            view = overlay.getChildAt(0);
+        }
         if (!preferences.getBoolean("animations", true)) return;
         view.setAlpha(0f); view.setScaleX(.98f); view.setScaleY(.98f);
         view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start();
@@ -1409,7 +1419,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showAbout() {
-        new RamoraDialog(this, theme).setTitle("RAMora 1.0 · Бета 1")
+        new RamoraDialog(this, theme).setTitle("RAMora 1.0 · Бета 4")
                 .setMessage("Android-браузер на движке Mozilla GeckoView. Интерфейс, видеофон, заметки, настройки и выбор ИИ-сервисов разработаны для RAMora. Сервисы Google и ИИ открываются на официальных сайтах; вход выполняется в них.")
                 .setNegativeButton("Закрыть", null)
                 .setPositiveButton("Исходный код", (dialog, which) -> openSite("https://github.com/RipIDX/RAMora", true)).show();
@@ -1417,9 +1427,49 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void showSettings() {
         LinearLayout panel = showPanel("Настройки", false);
+        addAction(panel, "tools", "Глубокие настройки", this::showAdvancedSettings);
         addAction(panel, "search", "Поисковик · " + BrowserSearch.selected(preferences).name(), this::showSearchSettings);
         addAction(panel, "shield", "Cookie и данные сайтов", this::showCookieSettings);
         addAction(panel, "video", "Кастомизация", this::showCustomization);
+    }
+
+    private void showAdvancedSettings() {
+        LinearLayout panel = fullScreenPanel("Глубокие настройки", this::showSettings);
+        panel.addView(label("Сайты и приватность", 19, PAPER, true));
+        addSpace(panel, 10);
+        addSettingSwitch(panel, "JavaScript на сайтах", "Отключение может нарушить работу чатов и других сайтов", "javascript", true, () -> engine.setJavaScriptEnabled(preferences.getBoolean("javascript", true)));
+        addSettingSwitch(panel, "Предпочитать HTTPS", "Введённые HTTP-адреса открываются через HTTPS", "httpsOnly", false, () -> {});
+        addSettingSwitch(panel, "Сохранять историю", "Новые посещения обычных вкладок записываются в историю", "saveHistory", true, () -> {});
+        addAction(panel, "shield", "Cookie и данные сайтов", this::showCookieSettings);
+        addSpace(panel, 18);
+        panel.addView(label("Вкладки", 19, PAPER, true));
+        addSettingSwitch(panel, "Восстанавливать вкладки", "Обычные вкладки открываются после перезапуска", "restoreTabs", true, () -> {});
+        addSettingSwitch(panel, "Выгружать неактивные вкладки", "Страницы перезагружаются при возвращении", "economy", true, () -> {
+            economy = preferences.getBoolean("economy", true); trimSessions(economy ? 1 : 3);
+        });
+        addSpace(panel, 18);
+        panel.addView(label("Главная страница", 19, PAPER, true));
+        addSettingSwitch(panel, "Новости на главной", "Показывать ленты и ссылки на источники", "newsEnabled", true, () -> {
+            boolean enabled = preferences.getBoolean("newsEnabled", true);
+            homeNews.setVisibility(enabled ? View.VISIBLE : View.GONE);
+            if (enabled) loadNews(homeNews);
+        });
+        addSettingSwitch(panel, "Автовоспроизведение видеофона", "Проигрывать выбранное видео на главной", "videoAutoplay", true, this::updateVideo);
+    }
+
+    private void addSettingSwitch(LinearLayout panel, String title, String description, String key, boolean fallback, Runnable changed) {
+        LinearLayout card = column(); card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setBackground(shape(theme.tile(), 16, theme.stroke()));
+        android.widget.Switch control = new android.widget.Switch(this);
+        control.setText(title); control.setTextColor(PAPER); control.setTextSize(15);
+        control.setChecked(preferences.getBoolean(key, fallback));
+        control.setThumbTintList(ColorStateList.valueOf(theme.accent()));
+        card.addView(control, linear(-1, 46));
+        card.addView(label(description, 12, MUTED, false));
+        control.setOnCheckedChangeListener((button, checked) -> {
+            preferences.edit().putBoolean(key, checked).apply(); changed.run();
+        });
+        panel.addView(card, linear(-1, -2)); addSpace(panel, 8);
     }
 
     private void showSearchSettings() {
@@ -1593,12 +1643,6 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         addAction(panel, "profile", "Значок приложения", this::showIconSettings);
         addAction(panel, "tools", "Шрифты", this::showFonts);
         addAction(panel, "video", "Видеофон из файлов", this::showWallpaperSettings);
-        addAction(panel, "globe", showAurora ? "Однотонный фон" : "Северное сияние", () -> {
-            showAurora = !showAurora;
-            preferences.edit().putBoolean("aurora", showAurora).apply();
-            wallpaperPhoto.setVisibility(showAurora ? View.VISIBLE : View.INVISIBLE);
-            showCustomization();
-        });
         addAction(panel, "back", "Профиль", this::showProfile);
     }
 
@@ -1789,11 +1833,10 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         closeOverlay();
         overlayBack = dismiss;
         overlay.removeAllViews();
-        overlay.setBackgroundColor(0xa0000b05);
+        overlay.setBackgroundColor(theme.base());
         overlay.setOnClickListener(view -> dismiss.run());
         overlay.setVisibility(View.VISIBLE);
-        overlay.setAlpha(0f);
-        overlay.animate().alpha(1f).setDuration(preferences.getBoolean("animations", true) ? 160 : 0).start();
+        overlay.setAlpha(1f); overlay.setScaleX(1f); overlay.setScaleY(1f);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(side);
         scroll.setBackground(shape(theme.panel(), 24, theme.stroke()));
@@ -1893,6 +1936,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void restoreTabs() {
+        if (!preferences.getBoolean("restoreTabs", true)) return;
         try {
             JSONArray storage = new JSONArray(preferences.getString("tabs", "[]"));
             for (int i = 0; i < Math.min(MAX_TABS, storage.length()); i++) {
@@ -1980,7 +2024,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void updateVideo() {
         boolean powerSaver = getSystemService(PowerManager.class).isPowerSaveMode();
-        video.play(showHome && !libraryOpen && resumed && !lowMemoryVideo && !powerSaver ? videoUri : null);
+        video.play(preferences.getBoolean("videoAutoplay", true) && showHome && !libraryOpen && resumed && !lowMemoryVideo && !powerSaver ? videoUri : null);
     }
 
     private void saveVideo(Uri replacement) {
