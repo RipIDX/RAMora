@@ -20,16 +20,16 @@ final class WeatherWidget extends TextView implements LocationListener {
     private boolean locating;
     private boolean manualCity;
     void onCountryChanged(Runnable action) { countryChanged = action; }
-    private final Runnable timeout = () -> { stop(); setText("Погода · местоположение недоступно. Нажмите повторить"); };
+    private final Runnable timeout = () -> { stop(); setText(AppLanguage.text("Погода · местоположение недоступно. Нажмите повторить")); };
     WeatherWidget(Activity activity, BrowserAppearance.Theme colors) {
         super(activity); this.activity = activity; this.colors = colors;
         manager = activity.getSystemService(LocationManager.class);
-        setText("☀  Погода рядом · включить геолокацию"); setTextSize(14);
+        setText(AppLanguage.text("☀  Погода рядом · включить геолокацию")); setTextSize(14);
         int padding = Math.round(12 * getResources().getDisplayMetrics().density);
         setPadding(padding, padding, padding, padding);
         setOnClickListener(view -> {
-            new RamoraDialog(activity, colors).setTitle("Погода по геолокации")
-                    .setItems(new String[]{"Определить местоположение", "Выбрать город вручную", "Открыть настройки геолокации"}, (dialog, which) -> {
+            new RamoraDialog(activity, colors).setTitle(AppLanguage.text("Погода по геолокации"))
+                    .setItems(new String[]{AppLanguage.text("Определить местоположение"), AppLanguage.text("Выбрать город вручную"), AppLanguage.text("Открыть настройки геолокации")}, (dialog, which) -> {
                         if (which == 1) { chooseCity(); return; }
                         if (which == 2) { activity.startActivity(new android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)); return; }
                         manualCity = false;
@@ -37,13 +37,13 @@ final class WeatherWidget extends TextView implements LocationListener {
                                 || activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
                             activity.requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION}, 88);
                         else refresh();
-                    }).setNegativeButton("Отмена", null).show();
+                    }).setNegativeButton(AppLanguage.text("Отмена"), null).show();
         });
     }
     void refresh() {
         manualCity = false;
         if (activity.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return;
-        setText("Определяем погоду…"); stop(); int ticket = ++generation;
+        setText(AppLanguage.text("Определяем погоду…")); stop(); int ticket = ++generation;
         try {
             Location best = null;
             for (String provider : manager.getProviders(true)) {
@@ -63,9 +63,9 @@ final class WeatherWidget extends TextView implements LocationListener {
                     requested = true;
                 } catch (SecurityException | IllegalArgumentException denied) {}
             }
-            if (!requested) { setText("Погода · включите геолокацию или выберите город"); return; }
+            if (!requested) { setText(AppLanguage.text("Погода · включите геолокацию или выберите город")); return; }
             postDelayed(timeout, 30000);
-        } catch (SecurityException | IllegalArgumentException error) { setText("Погода · нет доступа к геолокации"); }
+        } catch (SecurityException | IllegalArgumentException error) { setText(AppLanguage.text("Погода · нет доступа к геолокации")); }
     }
     private void stop() { locating = false; removeCallbacks(timeout); try { manager.removeUpdates(this); } catch (SecurityException ignored) {} }
     @Override public void onLocationChanged(Location location) {
@@ -86,7 +86,7 @@ final class WeatherWidget extends TextView implements LocationListener {
                 JSONObject current = new JSONObject(json).getJSONObject("current");
                 int temperature = (int) Math.round(current.getDouble("temperature_2m"));
                 int code = current.getInt("weather_code");
-                String description = code == 0 ? "Ясно" : code <= 3 ? "Облачно" : code <= 48 ? "Туман" : code <= 67 ? "Дождь" : code <= 77 ? "Снег" : code <= 82 ? "Ливень" : code <= 86 ? "Снегопад" : "Гроза";
+                String description = code == 0 ? AppLanguage.text("Ясно") : code <= 3 ? AppLanguage.text("Облачно") : code <= 48 ? AppLanguage.text("Туман") : code <= 67 ? AppLanguage.text("Дождь") : code <= 77 ? AppLanguage.text("Снег") : code <= 82 ? AppLanguage.text("Ливень") : code <= 86 ? AppLanguage.text("Снегопад") : AppLanguage.text("Гроза");
                 post(() -> setText((code <= 3 ? "☀  " : "☁  ") + (temperature > 0 ? "+" : "") + temperature + " °C · " + description + " · Open-Meteo"));
                 if (!manualCity && Geocoder.isPresent()) {
                     try {
@@ -94,7 +94,7 @@ final class WeatherWidget extends TextView implements LocationListener {
                         if (addresses != null && !addresses.isEmpty()) setCountry(addresses.get(0).getCountryCode());
                     } catch (Exception ignored) {}
                 }
-            } catch (Exception error) { post(() -> setText("Погода недоступна · нажмите повторить")); }
+            } catch (Exception error) { post(() -> setText(AppLanguage.text("Погода недоступна · нажмите повторить"))); }
             finally { if (connection != null) connection.disconnect(); }
         }, "RAMora weather").start();
     }
@@ -109,17 +109,17 @@ final class WeatherWidget extends TextView implements LocationListener {
     }
 
     private void chooseCity() {
-        android.widget.EditText city = new android.widget.EditText(activity); city.setHint("Город, например Париж");
-        android.app.AlertDialog dialog = new RamoraDialog(activity, colors).setTitle("Погода в городе").setView(city)
-                .setNegativeButton("Отмена", null).setPositiveButton("Найти", null).create();
+        android.widget.EditText city = new android.widget.EditText(activity); city.setHint(AppLanguage.text("Город, например Париж"));
+        android.app.AlertDialog dialog = new RamoraDialog(activity, colors).setTitle(AppLanguage.text("Погода в городе")).setView(city)
+                .setNegativeButton(AppLanguage.text("Отмена"), null).setPositiveButton(AppLanguage.text("Найти"), null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             String query = city.getText().toString().trim();
-            if (query.length() < 2) { city.setError("Введите название города"); return; }
-            dialog.dismiss(); setText("Ищем город…");
+            if (query.length() < 2) { city.setError(AppLanguage.text("Введите название города")); return; }
+            dialog.dismiss(); setText(AppLanguage.text("Ищем город…"));
             new Thread(() -> {
                 HttpURLConnection connection = null;
                 try {
-                    connection = (HttpURLConnection) new URL("https://geocoding-api.open-meteo.com/v1/search?name=" + URLEncoder.encode(query, "UTF-8") + "&count=5&language=ru&format=json").openConnection();
+                    connection = (HttpURLConnection) new URL("https://geocoding-api.open-meteo.com/v1/search?name=" + URLEncoder.encode(query, "UTF-8") + "&count=5&language=" + AppLanguage.current() + "&format=json").openConnection();
                     connection.setConnectTimeout(6000); connection.setReadTimeout(6000);
                     String data;
                     try (java.io.InputStream input = connection.getInputStream(); java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
@@ -128,18 +128,18 @@ final class WeatherWidget extends TextView implements LocationListener {
                         data = out.toString("UTF-8");
                     }
                     org.json.JSONArray results = new JSONObject(data).optJSONArray("results");
-                    if (results == null || results.length() == 0) { post(() -> setText("Город не найден · попробуйте другое название")); return; }
+                    if (results == null || results.length() == 0) { post(() -> setText(AppLanguage.text("Город не найден · попробуйте другое название"))); return; }
                     String[] names = new String[results.length()];
                     for (int i = 0; i < names.length; i++) { JSONObject item = results.getJSONObject(i); names[i] = item.optString("name") + ", " + item.optString("admin1") + ", " + item.optString("country"); }
-                    post(() -> new RamoraDialog(activity, colors).setTitle("Выберите город").setItems(names, (choose, index) -> {
+                    post(() -> new RamoraDialog(activity, colors).setTitle(AppLanguage.text("Выберите город")).setItems(names, (choose, index) -> {
                         try {
                             JSONObject item = results.getJSONObject(index);
                             manualCity = true; stop(); setCountry(item.optString("country_code"));
                             Location location = new Location("manual"); location.setLatitude(item.getDouble("latitude")); location.setLongitude(item.getDouble("longitude"));
                             onLocationChanged(location);
-                        } catch (Exception error) { setText("Не удалось выбрать город"); }
+                        } catch (Exception error) { setText(AppLanguage.text("Не удалось выбрать город")); }
                     }).show());
-                } catch (Exception error) { post(() -> setText("Поиск города недоступен · нажмите повторить")); }
+                } catch (Exception error) { post(() -> setText(AppLanguage.text("Поиск города недоступен · нажмите повторить"))); }
                 finally { if (connection != null) connection.disconnect(); }
             }, "RAMora city").start();
         })); dialog.show();

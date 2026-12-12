@@ -27,15 +27,15 @@ final class NewsService {
             String sim = phone.getSimCountryIso();
             if (sim != null && sim.length() == 2) return sim.toUpperCase(Locale.ROOT);
         } catch (RuntimeException ignored) {}
-        String region = Locale.getDefault().getCountry();
+        String region = android.content.res.Resources.getSystem().getConfiguration().getLocales().get(0).getCountry();
         return region.length() == 2 ? region : "US";
     }
-    static String label(String country) { return "Местные СМИ · " + new Locale("", country).getDisplayCountry(); }
+    static String label(String country) { return AppLanguage.text("Местные СМИ · ") + new Locale("", country).getDisplayCountry(); }
     static List<Source> sources(String country) {
         List<Source> list = new ArrayList<>();
         switch (country) {
             case "RU" -> {
-                list.add(new Source("Лента.ру · Наука и техника", "https://lenta.ru/rss/news/science/", "https://lenta.ru/rubrics/science/", true));
+                list.add(new Source(AppLanguage.text("Лента.ру · Наука и техника"), "https://lenta.ru/rss/news/science/", "https://lenta.ru/rubrics/science/", true));
                 list.add(new Source("iXBT", "https://www.ixbt.com/export/news.rss", "https://www.ixbt.com/news/", true));
                 list.add(new Source("Naked Science", "https://naked-science.ru/feed", "https://naked-science.ru/", true));
             }
@@ -48,7 +48,7 @@ final class NewsService {
             default -> {
                 String language = switch (country) { case "ES", "MX", "AR" -> "es"; case "IT" -> "it"; case "BR", "PT" -> "pt-419"; case "JP" -> "ja"; case "TR" -> "tr"; case "UA" -> "uk"; default -> "en"; };
                 String home = "https://news.google.com/?hl=" + language + "&gl=" + country + "&ceid=" + country + ":" + language;
-                list.add(new Source("Google Новости · " + new Locale("", country).getDisplayCountry(), home.replace("/?", "/rss?"), home, true));
+                list.add(new Source(AppLanguage.text("Google Новости · ") + new Locale("", country).getDisplayCountry(), home.replace("/?", "/rss?"), home, true));
             }
         }
         list.add(new Source("NASA", "https://www.nasa.gov/feed/", "https://www.nasa.gov/news/", false));
@@ -61,7 +61,7 @@ final class NewsService {
         Map<Source, Feed> result = new LinkedHashMap<>();
         for (Map.Entry<Source, Future<Feed>> entry : requests.entrySet()) {
             try { result.put(entry.getKey(), entry.getValue().get(15, TimeUnit.SECONDS)); }
-            catch (Exception error) { entry.getValue().cancel(true); result.put(entry.getKey(), new Feed(List.of(), "Ошибка: " + error.getClass().getSimpleName())); }
+            catch (Exception error) { entry.getValue().cancel(true); result.put(entry.getKey(), new Feed(List.of(), AppLanguage.text("Ошибка: ") + error.getClass().getSimpleName())); }
         }
         return result;
     }
@@ -108,8 +108,8 @@ final class NewsService {
                 }
             }
             if (!validRoot) throw new IOException("Missing RSS root");
-            return new Feed(articles, articles.isEmpty() ? "Нет статей в RSS" : "OK · " + articles.size() + " статьи");
-        } catch (Exception error) { return new Feed(articles, "Ошибка: " + error.getClass().getSimpleName()); }
+            return new Feed(articles, articles.isEmpty() ? AppLanguage.text("Нет статей в RSS") : "OK · " + articles.size() + AppLanguage.text(" статьи"));
+        } catch (Exception error) { return new Feed(articles, AppLanguage.text("Ошибка: ") + error.getClass().getSimpleName()); }
         finally { if (connection != null) connection.disconnect(); }
     }
 }

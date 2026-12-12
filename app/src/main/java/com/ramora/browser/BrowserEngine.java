@@ -238,7 +238,7 @@ final class BrowserEngine {
             public GeckoResult<String> onLoadError(GeckoSession source, String uri,
                     WebRequestError error) {
                 if (current == tab && tab.session == source) {
-                    listener.error(tab, "Страница не загрузилась. Проверьте адрес и подключение.");
+                    listener.error(tab, AppLanguage.text("Страница не загрузилась. Проверьте адрес и подключение."));
                 }
                 return null;
             }
@@ -292,7 +292,7 @@ final class BrowserEngine {
                 if (tab.session != source) return;
                 boolean visible = current == tab;
                 close(tab);
-                if (visible) listener.error(tab, "Процесс страницы остановился. Нажмите обновить.");
+                if (visible) listener.error(tab, AppLanguage.text("Процесс страницы остановился. Нажмите обновить."));
             }
         });
         session.open(geckoRuntime);

@@ -27,7 +27,7 @@ final class SiteIcon extends ImageView {
         });
         setClipToOutline(true);
         setImageResource(R.drawable.ramora_icon);
-        setContentDescription("Значок сайта");
+        setContentDescription(AppLanguage.text("Значок сайта"));
         Bitmap cached = CACHE.get(site);
         if (cached != null) { setImageBitmap(cached); return; }
         WORK.execute(() -> {
