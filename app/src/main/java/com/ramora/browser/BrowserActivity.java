@@ -298,7 +298,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         LinearLayout search = row();
         search.setBackground(shape(theme.tile(), 19, theme.stroke()));
         search.addView(new LineIcon(this, "search", theme.accent(), 22), linear(44, 54));
-        homeAddress = address("Поиск или адрес сайта", 15);
+        homeAddress = address(BrowserSearch.selected(preferences).name() + " · поиск или адрес", 15);
         search.addView(homeAddress, new LinearLayout.LayoutParams(0, dp(54), 1));
         FrameLayout go = iconButton("arrow", "Перейти", theme.base(), () -> submit(homeAddress));
         go.setBackground(clickBackground(theme.accent(), 13, 0));
@@ -343,6 +343,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private void loadSearchSuggestions(String query, LinearLayout list) {
         if (selected != null && selected.privateMode) return;
         if (!preferences.getBoolean("suggestions", true)) return;
+        if (!BrowserSearch.selected(preferences).name().equals("Google")) return;
         new Thread(() -> {
             try {
                 String encoded = URLEncoder.encode(query, StandardCharsets.UTF_8);
@@ -535,7 +536,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
                 && BrowserEngine.isWebUrl("https://" + input)) {
             url = "https://" + input;
         } else {
-            url = "https://duckduckgo.com/?q=" + Uri.encode(input);
+            url = BrowserSearch.url(preferences, input);
         }
         clearFocus();
         if (field == homeAddress) {
@@ -1416,8 +1417,47 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void showSettings() {
         LinearLayout panel = showPanel("Настройки", false);
+        addAction(panel, "search", "Поисковик · " + BrowserSearch.selected(preferences).name(), this::showSearchSettings);
         addAction(panel, "shield", "Cookie и данные сайтов", this::showCookieSettings);
         addAction(panel, "video", "Кастомизация", this::showCustomization);
+    }
+
+    private void showSearchSettings() {
+        LinearLayout panel = showPanel("Поисковая система", false, this::showSettings);
+        BrowserSearch.Engine selectedEngine = BrowserSearch.selected(preferences);
+        for (int i = 0; i < BrowserSearch.ENGINES.length; i++) {
+            int index = i;
+            BrowserSearch.Engine engine = BrowserSearch.ENGINES[i];
+            addAction(panel, "search", engine.name() + (engine.template().equals(selectedEngine.template()) ? "  ✓" : ""), () -> {
+                preferences.edit().putInt("searchEngine", index).remove("searchCustomTemplate").remove("searchCustomName").apply();
+                homeAddress.setHint(engine.name() + " · поиск или адрес");
+                showSearchSettings();
+            });
+        }
+        addAction(panel, "plus", "Свой поисковик", this::editSearchEngine);
+    }
+
+    private void editSearchEngine() {
+        LinearLayout panel = showPanel("Свой поисковик", false, this::showSearchSettings);
+        panel.addView(label("Укажите HTTPS-адрес поиска. Вместо запроса поставьте {query}. Например: https://example.com/search?q={query}", 14, MUTED, false));
+        addSpace(panel, 14);
+        EditText name = address("Название поисковика", 16);
+        name.setText(preferences.getString("searchCustomName", ""));
+        panel.addView(name, linear(-1, 52));
+        EditText template = address("https://example.com/search?q={query}", 14);
+        template.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        template.setText(preferences.getString("searchCustomTemplate", ""));
+        panel.addView(template, linear(-1, 58));
+        addSpace(panel, 12);
+        addAction(panel, "search", "Сохранить и использовать", () -> {
+            String title = name.getText().toString().trim();
+            String url = template.getText().toString().trim();
+            if (title.isEmpty()) { name.setError("Введите название"); return; }
+            if (!BrowserSearch.valid(url)) { template.setError("Нужен HTTPS-адрес с {query}"); return; }
+            preferences.edit().putString("searchCustomName", title).putString("searchCustomTemplate", url).apply();
+            homeAddress.setHint(title + " · поиск или адрес");
+            showSearchSettings();
+        });
     }
 
     private void showSiteAccounts() {
