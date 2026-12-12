@@ -126,6 +126,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private final ArrayList<View> dockViews = new ArrayList<>();
     private int activeDock;
     private int selectedAi;
+    private Runnable overlayBack;
     private int aiCompanyFilter = -1;
     private PromptDelegate.FilePrompt filePrompt;
     private GeckoResult<PromptDelegate.PromptResponse> fileResult;
@@ -134,6 +135,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         preferences = getSharedPreferences("browser", MODE_PRIVATE);
+        selectedAi = Math.max(0, Math.min(PROVIDERS.length - 1, preferences.getInt("selectedAi", 0)));
         shelf = new BrowserShelf(getSharedPreferences("library", MODE_PRIVATE));
         appearance = new BrowserAppearance(this);
         int themeIndex = preferences.getInt("theme", 0);
@@ -236,7 +238,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         navigation.setPadding(dp(9), dp(5), dp(9), dp(5));
         navigation.setBackgroundColor(theme.base());
         addNav("home", "Главная", this::goHome, false);
-        tabNavLabel = addNav("tabs", "Вкладки", this::showTabs, false);
+        tabNavLabel = addNav("tools", "Сервисы", this::showTools, false);
         addNav("ai", "ИИ", this::showAiDrawer, true);
         addNav("history", "История", () -> showLibrary(false), false);
         addNav("profile", "Профиль", this::showProfile, false);
@@ -489,7 +491,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void updateControls() {
-        tabNavLabel.setText(tabs.isEmpty() ? "Вкладки" : "Вкладки " + tabs.size());
+        tabNavLabel.setText("Сервисы");
         if (current != null && !showHome) {
             boolean inProgress = current.progress < 100;
             loading.setVisibility(inProgress && !fullScreen ? View.VISIBLE : View.GONE);
@@ -688,11 +690,12 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private void showAiScreen() {
         closeOverlay(); clearFocus(); selectDock(2);
+        overlayBack = this::goHome;
         overlay.setVisibility(View.VISIBLE); overlay.setBackgroundColor(theme.base()); overlay.setOnClickListener(null);
         LinearLayout screen = column(); screen.setPadding(dp(18), dp(12), dp(18), dp(12));
         overlay.addView(screen, frame(-1, -1, Gravity.TOP));
         LinearLayout header = row();
-        header.addView(iconButton("history", "История ИИ", theme.accent(), this::showAiHistory), linear(48, 48));
+        header.addView(iconButton("menu", "Меню чатов", theme.accent(), this::showAiHistory), linear(48, 48));
         header.addView(label("Чат", 18, PAPER, true), new LinearLayout.LayoutParams(0, dp(48), 1));
         header.addView(iconButton("home", "Главная", theme.accent(), this::goHome), linear(48, 48));
         screen.addView(header, linear(-1, 50));
@@ -712,7 +715,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         screen.addView(composer, linear(-1, -2));
         LinearLayout dock = row();
         addDockItem(dock, "home", "Главная", this::goHome, false);
-        addDockItem(dock, "tabs", "Вкладки", this::showTabs, false);
+        addDockItem(dock, "tools", "Сервисы", this::showTools, false);
         addDockItem(dock, "ai", "ИИ", this::showAiScreen, true);
         addDockItem(dock, "history", "История", () -> showLibrary(false), false);
         addDockItem(dock, "profile", "Профиль", this::showProfile, false);
@@ -721,68 +724,33 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showAiProviders() {
-        LinearLayout panel = showPanel("ИИ", true);
-        panel.addView(label("Привет! Чем помочь сегодня?", 25, PAPER, true), linear(-1, 70));
-        panel.addView(label("Выберите сервис. Доступные вашему аккаунту модели, рассуждение и лимиты отображаются в его официальном чате после входа.", 13, MUTED, false), linear(-1, -2));
-        addSpace(panel, 10);
-        LinearLayout prompt = row();
-        prompt.setBackground(shape(theme.tile(), 17, theme.stroke()));
-        EditText promptText = address("Напишите запрос или найдите в интернете", 14);
-        prompt.addView(promptText, new LinearLayout.LayoutParams(0, dp(52), 1));
-        prompt.addView(iconButton("search", "Найти", theme.accent(), () -> {
-            String q = promptText.getText().toString().trim();
-            if (!q.isEmpty()) { saveAiQuery(q); goHome(); homeAddress.setText(q); submit(homeAddress); }
-        }), linear(46, 46));
-        panel.addView(prompt, linear(-1, 54));
+        LinearLayout panel = showPanel("Выбор модели", false, this::showAiScreen);
+        panel.addView(label("Сервис и модель", 13, MUTED, false));
         addSpace(panel, 12);
-        LinearLayout tools = row();
-        tools.addView(chip("history", "История ИИ", () -> showAiHistory()), linear(-2, 38));
-        Spinner filter = new Spinner(this);
-        String[] filters = {"Все компании", "DeepSeek", "OpenAI", "Anthropic", "Google", "Perplexity", "Moonshot"};
-        filter.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, filters));
-        tools.addView(filter, new LinearLayout.LayoutParams(0, dp(42), 1));
-        filter.setSelection(aiCompanyFilter + 1);
-        filter.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                if (aiCompanyFilter != position - 1) { aiCompanyFilter = position - 1; showAiProviders(); }
-            }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
-        });
-        panel.addView(tools, linear(-1, 42));
-        addSpace(panel, 10);
-        TextView details = label("Модели", 16, PAPER, true);
-        panel.addView(details, linear(-1, -2));
-        addSpace(panel, 16);
         for (int i = 0; i < PROVIDERS.length; i++) {
-            if (aiCompanyFilter >= 0 && i != aiCompanyFilter) continue;
+            final int index = i;
             Provider provider = PROVIDERS[i];
-            int index = i;
-            LinearLayout choice = row();
-            boolean active = current != null && current.provider == index;
-            choice.setBackground(clickBackground(theme.tile(), 15, active ? theme.accent() : theme.stroke()));
-            choice.setPadding(dp(10), dp(7), dp(9), dp(7));
-            TextView mark = label(provider.mark(), 16, provider.color(), true);
-            mark.setGravity(Gravity.CENTER);
-            mark.setBackground(shape(theme.base(), 10, 0));
-            choice.addView(mark, linear(37, 37));
+            LinearLayout item = row();
+            item.setPadding(dp(15), dp(12), dp(12), dp(12));
+            item.setBackground(clickBackground(theme.tile(), 18, selectedAi == i ? theme.accent() : theme.stroke()));
             LinearLayout words = column();
-            words.setPadding(dp(10), 0, 0, 0);
-            words.addView(label(provider.name(), 14, PAPER, true));
-            addSpace(words, 4);
-            words.addView(label(provider.info(), 11, MUTED, false));
-            choice.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-            choice.addView(new LineIcon(this, "chevron", theme.accent(), 16), linear(21, 36));
-            LinearLayout option = column();
-            option.addView(choice, linear(-1, 50));
-            LinearLayout features = row();
-            features.addView(chip("profile", "Войти и открыть чат", () -> openAi(index)), linear(-2, 34));
-            features.addView(chip("tools", "Фишки", () -> showProviderFeatures(index)), linear(-2, 34));
-            option.addView(features, linear(-1, 38));
-            makeButton(choice, provider.name(), () -> { selectedAi = index; showAiScreen(); });
-            panel.addView(option, linear(-1, 88));
-            addSpace(panel, 8);
+            words.addView(label(provider.name(), 19, PAPER, true));
+            addSpace(words, 6);
+            words.addView(label(provider.info(), 13, MUTED, false));
+            item.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+            item.addView(label(selectedAi == i ? "✓" : "›", 24, theme.accent(), true), linear(28, 40));
+            makeButton(item, provider.name(), () -> {
+                selectedAi = index;
+                preferences.edit().putInt("selectedAi", index).apply();
+                showAiScreen();
+            });
+            panel.addView(item, linear(-1, -2));
+            addSpace(panel, 3);
         }
-        animateIn(overlay);
+        addSpace(panel, 14);
+        panel.addView(label("Конкретные модели, подписка, режим рассуждения и остаток лимита доступны после входа в официальный чат выбранного сервиса.", 13, MUTED, false));
+        addAction(panel, "profile", "Модели моего аккаунта · " + PROVIDERS[selectedAi].name(), () -> openAi(selectedAi));
+        addAction(panel, "back", "Вернуться в чат", this::showAiScreen);
     }
 
     private void showProviderFeatures(int index) {
@@ -791,21 +759,40 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showAiHistory() {
-        LinearLayout panel = showPanel("История ИИ", false);
-        panel.addView(label("Запросы, введённые в RAMora, и открытые чаты. Переписку внутри сайтов ИИ хранит каждый сервис.", 14, MUTED, false), linear(-1, -2));
-        addSpace(panel, 10);
+        LinearLayout panel = fullScreenPanel("RAMora AI", this::showAiScreen);
+        LinearLayout switcher = row();
+        switcher.addView(chip("ai", "Чат", this::showAiScreen), new LinearLayout.LayoutParams(0, dp(44), 1));
+        switcher.addView(chip("tools", "Инструменты", this::showTools), new LinearLayout.LayoutParams(0, dp(44), 1));
+        panel.addView(switcher, linear(-1, 48));
+        addSpace(panel, 15);
+        addAction(panel, "plus", "Новый чат", () -> {
+            BrowserEngine.Tab old = aiTabs.remove(selectedAi);
+            if (old != null) { recent.remove(old); engine.close(old); }
+            showAiScreen();
+        });
+        addAction(panel, "ai", "Выбор модели", this::showAiProviders);
+        addAction(panel, "note", "Для учёбы", () -> openSite("https://scholar.google.com/", true));
+        addSpace(panel, 25);
+        panel.addView(label("Недавние", 13, MUTED, false));
+        addSpace(panel, 12);
         try {
             JSONArray entries = new JSONArray(preferences.getString("ai_queries", "[]"));
             for (int i = entries.length() - 1; i >= 0; i--) {
                 String query = entries.getString(i);
-                addAction(panel, "search", query, () -> { goHome(); homeAddress.setText(query); submit(homeAddress); });
+                addAction(panel, "ai", query, () -> {
+                    getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Запрос", query));
+                    openAi(selectedAi);
+                });
             }
         } catch (JSONException ignored) {}
         for (int i = 0; i < PROVIDERS.length; i++) {
             BrowserEngine.Tab tab = aiTabs.get(i);
-            if (tab != null) { int index = i; addAction(panel, "ai", PROVIDERS[i].name() + (tab.title.isEmpty() ? " · чат" : " · " + tab.title), () -> displayProvider(index)); }
+            int index = i;
+            if (tab != null) addAction(panel, "ai", PROVIDERS[i].name() + " · " + (tab.title.isEmpty() ? "Чат" : tab.title), () -> displayProvider(index));
         }
-        if (aiTabs.isEmpty()) panel.addView(label("Открытых ИИ-чатов пока нет", 14, MUTED, false), linear(-1, -2));
+        if (aiTabs.isEmpty()) panel.addView(label("Чаты появятся после открытия сервиса", 14, MUTED, false));
+        addSpace(panel, 30);
+        addAction(panel, "profile", "Аккаунты и настройки", this::showProfile);
     }
 
     private void saveAiQuery(String query) {
@@ -1048,18 +1035,80 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showTools() {
-        LinearLayout panel = showPanel("Утилиты", false);
+        selectDock(1);
+        LinearLayout panel = fullScreenPanel("Инструменты", this::goHome);
+        addServiceRow(panel, "Переводчик Google", "Перевод текста и сайтов", "https://translate.google.com/");
+        addServiceRow(panel, "Читалка · Google Books", "Книги и личная библиотека", "https://books.google.com/");
+        addServiceRow(panel, "Умная камера · Google Lens", "Поиск по изображению", "https://lens.google/");
         addAction(panel, "tools", "Калькулятор", () -> showNumberTool(false));
         addAction(panel, "convert", "Конвертер величин", () -> showNumberTool(true));
         addAction(panel, "note", "Заметки", () -> showLibrary(true));
-        if (current != null) {
-            String url = current.url;
-            addAction(panel, "copy", "Скопировать адрес страницы", () -> {
-                getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("RAMora", url));
-                toast("Адрес скопирован");
-            });
+        addAction(panel, "tabs", "Вкладки браузера", this::showTabs);
+        addSpace(panel, 22);
+        panel.addView(label("Сервисы Google", 24, PAPER, true));
+        addSpace(panel, 14);
+        String[][] services = {
+            {"Gmail", "https://mail.google.com/"}, {"YouTube", "https://www.youtube.com/"},
+            {"Диск", "https://drive.google.com/"}, {"Карты", "https://maps.google.com/"},
+            {"Фото", "https://photos.google.com/"}, {"Календарь", "https://calendar.google.com/"},
+            {"Keep", "https://keep.google.com/"}, {"Переводчик", "https://translate.google.com/"},
+            {"Музыка", "https://music.youtube.com/"}, {"Книги", "https://books.google.com/"},
+            {"Авиабилеты", "https://www.google.com/travel/flights"}, {"Путешествия", "https://www.google.com/travel/"},
+            {"Покупки", "https://shopping.google.com/"}, {"Meet", "https://meet.google.com/"},
+            {"Поиск", "https://www.google.com/"}, {"Академия", "https://scholar.google.com/"}
+        };
+        for (int i = 0; i < services.length; i += 4) {
+            LinearLayout line = row();
+            for (int j = i; j < Math.min(i + 4, services.length); j++) {
+                String name = services[j][0], url = services[j][1];
+                LinearLayout cell = column(); cell.setGravity(Gravity.CENTER);
+                TextView badge = label(name.substring(0, 1), 24, theme.accent(), true);
+                badge.setGravity(Gravity.CENTER); badge.setBackground(shape(theme.tile(), 18, theme.stroke()));
+                cell.addView(badge, linear(56, 56)); addSpace(cell, 6);
+                TextView caption = label(name, 11, PAPER, false); caption.setGravity(Gravity.CENTER);
+                cell.addView(caption, linear(-1, 35));
+                makeButton(cell, name, () -> openSite(url, true));
+                line.addView(cell, new LinearLayout.LayoutParams(0, dp(108), 1));
+            }
+            panel.addView(line, linear(-1, 108));
         }
-        addAction(panel, "back", "Вкладки", this::showTabs);
+    }
+
+    private void addServiceRow(LinearLayout panel, String title, String subtitle, String url) {
+        LinearLayout card = row(); card.setPadding(dp(12), dp(14), dp(12), dp(14));
+        TextView badge = label(title.substring(0, 1), 24, theme.accent(), true);
+        badge.setGravity(Gravity.CENTER); badge.setBackground(shape(theme.tile(), 16, theme.stroke()));
+        card.addView(badge, linear(54, 54));
+        LinearLayout words = column(); words.setPadding(dp(14), 0, 0, 0);
+        words.addView(label(title, 18, PAPER, true)); addSpace(words, 5);
+        words.addView(label(subtitle, 13, MUTED, false));
+        card.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        makeButton(card, title, () -> openSite(url, true));
+        panel.addView(card, linear(-1, -2)); addSpace(panel, 8);
+    }
+
+    private LinearLayout fullScreenPanel(String title, Runnable backAction) {
+        clearFocus(); closeOverlay();
+        overlayBack = backAction;
+        overlay.setBackgroundColor(theme.base()); overlay.setOnClickListener(null); overlay.setVisibility(View.VISIBLE);
+        LinearLayout screen = column(); overlay.addView(screen, frame(-1, -1, Gravity.TOP));
+        LinearLayout header = row(); header.setPadding(dp(14), dp(8), dp(12), dp(8));
+        header.addView(label(title, 24, PAPER, true), new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(iconButton("close", "Закрыть", theme.accent(), backAction), linear(48, 48));
+        screen.addView(header, linear(-1, 64));
+        ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true);
+        LinearLayout content = column(); content.setPadding(dp(18), dp(12), dp(18), dp(20));
+        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout dock = row();
+        addDockItem(dock, "home", "Главная", this::goHome, false);
+        addDockItem(dock, "tools", "Сервисы", this::showTools, false);
+        addDockItem(dock, "ai", "ИИ", this::showAiScreen, false);
+        addDockItem(dock, "history", "История", () -> showLibrary(false), false);
+        addDockItem(dock, "profile", "Профиль", this::showProfile, false);
+        screen.addView(dock, linear(-1, 66));
+        animateIn(overlay);
+        return content;
     }
 
     private void showNumberTool(boolean converter) {
@@ -1190,13 +1239,41 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showProfile() {
-        LinearLayout panel = showPanel("Профиль", false);
-        addAction(panel, "tools", "Настройки", this::showSettings);
-        addAction(panel, "profile", "Входы на сайтах", this::showSiteAccounts);
-        addAction(panel, "globe", "О RAMora", () -> new AlertDialog.Builder(this)
-                .setTitle("RAMora").setMessage("Android-браузер на Mozilla GeckoView. GeckoView отвечает за загрузку и отображение сайтов, cookies, вкладки и историю веб-страниц. Интерфейс, видеофон, заметки, настройки и выбор ИИ-сервисов сделаны в приложении RAMora. Исходный код опубликован на GitHub.")
+        selectDock(4);
+        LinearLayout panel = fullScreenPanel("Профиль", this::goHome);
+        LinearLayout identity = column(); identity.setGravity(Gravity.CENTER); identity.setPadding(dp(20), dp(20), dp(20), dp(22));
+        identity.setBackground(shape(theme.panel(), 28, theme.stroke()));
+        identity.addView(label("Google", 26, PAPER, true), linear(-2, -2));
+        addSpace(identity, 18);
+        TextView avatar = label("G", 42, theme.accent(), true); avatar.setGravity(Gravity.CENTER);
+        avatar.setBackground(shape(theme.tile(), 48, theme.accent()));
+        identity.addView(avatar, linear(96, 96)); addSpace(identity, 16);
+        identity.addView(label("Аккаунт Google", 22, PAPER, true)); addSpace(identity, 6);
+        identity.addView(label("Вход и управление на accounts.google.com", 12, MUTED, false));
+        makeButton(identity, "Открыть аккаунт Google", () -> openSite("https://myaccount.google.com/", true));
+        panel.addView(identity, linear(-1, -2)); addSpace(panel, 15);
+        LinearLayout quick = row();
+        addDockItem(quick, "globe", "Платежи", () -> openSite("https://payments.google.com/", true), false);
+        addDockItem(quick, "shield", "Ключи", () -> openSite("https://myaccount.google.com/signinoptions/passkeys", true), false);
+        addDockItem(quick, "profile", "Пароли", () -> openSite("https://passwords.google.com/", true), false);
+        addDockItem(quick, "globe", "Карты", () -> openSite("https://wallet.google.com/", true), false);
+        panel.addView(quick, linear(-1, 80));
+        addSpace(panel, 16);
+        addServiceRow(panel, "Gmail", "Открыть почту Google", "https://mail.google.com/");
+        addServiceRow(panel, "Google One", "Подписка и хранилище", "https://one.google.com/");
+        addServiceRow(panel, "Сменить аккаунт Google", "Выбрать или добавить аккаунт", "https://accounts.google.com/AccountChooser");
+        addSpace(panel, 18);
+        addAction(panel, "tools", "Настройки приложения", this::showSettings);
+        addAction(panel, "profile", "Сохранённые входы на сайтах", this::showSiteAccounts);
+        addAction(panel, "globe", "О RAMora и исходный код", this::showAbout);
+        addAction(panel, "note", "Обратная связь", () -> openSite("https://github.com/RipIDX/RAMora/issues", true));
+    }
+
+    private void showAbout() {
+        new AlertDialog.Builder(this).setTitle("RAMora")
+                .setMessage("Android-браузер на движке Mozilla GeckoView. Интерфейс, видеофон, заметки, настройки и выбор ИИ-сервисов разработаны для RAMora. Сервисы Google и ИИ открываются на официальных сайтах; вход выполняется в них.")
                 .setNegativeButton("Закрыть", null)
-                .setPositiveButton("Исходный код", (dialog, which) -> openSite("https://github.com/RipIDX/RAMora", true)).show());
+                .setPositiveButton("Исходный код", (dialog, which) -> openSite("https://github.com/RipIDX/RAMora", true)).show();
     }
 
     private void showSettings() {
@@ -1209,7 +1286,6 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         addAction(panel, "video", preferences.getBoolean("animations", true) ? "Анимации · вкл" : "Анимации · выкл", () -> {
             preferences.edit().putBoolean("animations", !preferences.getBoolean("animations", true)).apply(); showSettings();
         });
-        addAction(panel, "tools", "Утилиты", this::showTools);
     }
 
     private void showSiteAccounts() {
@@ -1533,11 +1609,16 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private LinearLayout showPanel(String title, boolean side) {
+        return showPanel(title, side, this::closeOverlay);
+    }
+
+    private LinearLayout showPanel(String title, boolean side, Runnable dismiss) {
         clearFocus();
         closeOverlay();
+        overlayBack = dismiss;
         overlay.removeAllViews();
         overlay.setBackgroundColor(0xa0000b05);
-        overlay.setOnClickListener(view -> closeOverlay());
+        overlay.setOnClickListener(view -> dismiss.run());
         overlay.setVisibility(View.VISIBLE);
         overlay.setAlpha(0f);
         overlay.animate().alpha(1f).setDuration(preferences.getBoolean("animations", true) ? 160 : 0).start();
@@ -1557,13 +1638,14 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         TextView header = label(title, 23, PAPER, true);
         if (android.os.Build.VERSION.SDK_INT >= 28) header.setAccessibilityHeading(true);
         heading.addView(header, new LinearLayout.LayoutParams(0, -2, 1));
-        heading.addView(iconButton("close", "Закрыть панель", theme.accent(), this::closeOverlay), linear(44, 45));
+        heading.addView(iconButton("close", "Закрыть панель", theme.accent(), dismiss), linear(44, 45));
         inner.addView(heading, linear(-1, 53));
         addSpace(inner, 4);
         return inner;
     }
 
     private void closeOverlay() {
+        overlayBack = null;
         if (overlay.getVisibility() != View.VISIBLE) return;
         overlay.animate().cancel();
         overlay.setVisibility(View.GONE);
@@ -1622,7 +1704,8 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     private boolean back() {
         if (overlay.getVisibility() == View.VISIBLE) {
-            closeOverlay();
+            Runnable action = overlayBack;
+            if (action == null) closeOverlay(); else action.run();
         } else if (fullScreen && current != null && current.session != null) {
             current.session.exitFullScreen();
         } else if (current != null && current.canGoBack && current.session != null) {
