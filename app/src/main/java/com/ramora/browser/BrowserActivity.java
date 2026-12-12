@@ -112,6 +112,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private FrameLayout root, home, webHost, overlay, brandSlot;
     private LinearLayout toolbar, aiHeader, navigation, homeTabs;
     private LinearLayout homeNews;
+    private WeatherWidget weather;
     private ImageView wallpaperPhoto;
     private EditText homeAddress, webAddress;
     private ProgressBar loading;
@@ -130,6 +131,8 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private String selectedModel = "Авто";
     private String aiDraft = "";
     private String notesQuery = "";
+    private boolean historySearchOpen;
+    private final java.util.Set<String> expandedHistory = new java.util.HashSet<>();
     private Runnable overlayBack;
     private int aiCompanyFilter = -1;
     private PromptDelegate.FilePrompt filePrompt;
@@ -331,8 +334,13 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         });
         addSpace(content, 24);
 
-        content.addView(label("Новости без шума", 24, PAPER, true), linear(-1, 38));
-        content.addView(label("Подборка мирных и общественно значимых новостей", 13, MUTED, false), linear(-1, 25));
+        weather = new WeatherWidget(this, theme);
+        weather.setTextColor(PAPER); weather.setBackground(shape(theme.tile(), 16, theme.stroke()));
+        content.addView(weather, linear(-1, -2));
+        addSpace(content, 16);
+        weather.refresh();
+        content.addView(label("Новости", 24, PAPER, true), linear(-1, 38));
+        content.addView(label("Наука, технологии и культура", 13, MUTED, false), linear(-1, 25));
         addSpace(content, 10);
         LinearLayout newsList = column();
         homeNews = newsList;
@@ -371,7 +379,16 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         }, "RAMora suggestions").start();
     }
 
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(requestCode, permissions, grants);
+        if (requestCode == 88 && weather != null) {
+            if (grants.length > 0 && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) weather.refresh();
+            else weather.setText("Погода · геолокация не разрешена");
+        }
+    }
+
     private void addNewsCards(LinearLayout content) {
+        content.addView(label("Российские СМИ", 22, PAPER, true), linear(-1, 40));
         String[][] news = {
             {"Наука", "Открытия и исследования", "https://naked-science.ru/"},
             {"Технологии", "Новости устройств и цифрового мира", "https://www.ixbt.com/news/"},
@@ -388,13 +405,17 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             content.addView(card, linear(-1, 76));
             addSpace(content, 8);
         }
+        content.addView(label("Мировые новости", 22, PAPER, true), linear(-1, 40));
+        addAction(content, "globe", "NASA · открытия и космос", () -> openSite("https://www.nasa.gov/news/", true));
+        addAction(content, "globe", "BBC · наука и природа", () -> openSite("https://www.bbc.com/news/science_and_environment", true));
     }
 
     private void loadNews(LinearLayout list) {
         if (!preferences.getBoolean("newsEnabled", true)) return;
         new Thread(() -> {
             ArrayList<String[]> items = new ArrayList<>();
-            String[][] feeds = {{"Наука", "https://naked-science.ru/feed"}, {"Технологии", "https://www.ixbt.com/export/news.rss"}};
+            String[][] feeds = {{"Naked Science", "https://naked-science.ru/feed", "Российские СМИ"}, {"iXBT", "https://www.ixbt.com/export/news.rss", "Российские СМИ"},
+                    {"NASA", "https://www.nasa.gov/feed/", "Мировые новости"}, {"BBC Science", "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml", "Мировые новости"}};
             for (String[] feed : feeds) {
                 HttpURLConnection connection = null;
                 try {
@@ -405,15 +426,16 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
                     parser.setInput(connection.getInputStream(), null);
                     String title = null, link = null;
                     boolean inItem = false;
+                    int count = 0;
                     int event;
-                    while ((event = parser.next()) != XmlPullParser.END_DOCUMENT && items.size() < 12) {
+                    while ((event = parser.next()) != XmlPullParser.END_DOCUMENT && count < 4) {
                         if (event == XmlPullParser.START_TAG) {
                             String tag = parser.getName();
                             if ("item".equalsIgnoreCase(tag)) { inItem = true; title = null; link = null; }
                             else if (inItem && "title".equalsIgnoreCase(tag)) title = parser.nextText();
                             else if (inItem && "link".equalsIgnoreCase(tag)) link = parser.nextText();
                         } else if (event == XmlPullParser.END_TAG && "item".equalsIgnoreCase(parser.getName())) {
-                            if (title != null && link != null && BrowserEngine.isWebUrl(link)) items.add(new String[]{feed[0], title, link});
+                            if (title != null && link != null && BrowserEngine.isWebUrl(link)) { items.add(new String[]{feed[0], title, link, feed[2]}); count++; }
                             inItem = false;
                         }
                     }
@@ -424,7 +446,12 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || items.isEmpty()) return;
                 list.removeAllViews();
+                for (String section : new String[]{"Российские СМИ", "Мировые новости"}) {
+                addSpace(list, 12); list.addView(label(section, 22, PAPER, true), linear(-1, 42));
+                int shown = 0;
                 for (String[] item : items) {
+                    if (!item[3].equals(section)) continue;
+                    shown++;
                     LinearLayout card = column();
                     card.setPadding(dp(14), dp(12), dp(14), dp(12));
                     card.setBackground(clickBackground(theme.panel(), 16, theme.stroke()));
@@ -434,6 +461,11 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
                     makeButton(card, item[1], () -> openSite(item[2], true));
                     list.addView(card, linear(-1, -2));
                     addSpace(list, 8);
+                }
+                if (shown == 0) {
+                    String url = section.equals("Российские СМИ") ? "https://www.ixbt.com/news/" : "https://www.nasa.gov/news/";
+                    addAction(list, "globe", "Лента недоступна · открыть источник", () -> openSite(url, true));
+                }
                 }
             });
         }, "RAMora news").start();
@@ -541,6 +573,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             url = "https://" + input;
         } else {
             url = BrowserSearch.url(preferences, input);
+            if (preferences.getBoolean("saveHistory", true) && (selected == null || !selected.privateMode)) shelf.search(input, url);
         }
         clearFocus();
         if (field == homeAddress) {
@@ -897,10 +930,15 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         overlay.addView(screen, frame(-1, -1, Gravity.TOP));
         LinearLayout header = row();
         header.setPadding(dp(18), dp(7), dp(12), dp(3));
-        TextView heading = label(notes ? "Заметки" : "История", 29, PAPER, true);
+        if (!notes) header.addView(iconButton("back", "Назад", PAPER, this::goHome), linear(44, 48));
+        TextView heading = label(notes ? "Заметки" : "История", notes ? 29 : 21, PAPER, true);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
         if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        if (!notes) header.addView(iconButton("trash", "Очистить историю", theme.accent(), this::confirmHistoryClear), linear(48, 48));
+        if (!notes) {
+            header.addView(iconButton("search", "Поиск по истории", PAPER, () -> { historySearchOpen = !historySearchOpen; showLibrary(false); }), linear(44, 48));
+            header.addView(iconButton("trash", "Очистить историю", PAPER, this::confirmHistoryClear), linear(44, 48));
+        }
         screen.addView(header, linear(-1, 62));
 
         ScrollView scroll = new ScrollView(this);
@@ -926,6 +964,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
             LinearLayout.LayoutParams placement = linear(-1, 48);
             placement.setMargins(dp(17), 0, dp(17), dp(4));
             screen.addView(search, placement);
+            search.setVisibility(historySearchOpen ? View.VISIBLE : View.GONE);
             field.addTextChangedListener(new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
                 @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
@@ -959,36 +998,96 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         screen.addView(dock, linear(-1, 66));
     }
 
+    private String historyDay(long time) {
+        java.util.Calendar today = java.util.Calendar.getInstance();
+        today.set(java.util.Calendar.HOUR_OF_DAY, 0); today.set(java.util.Calendar.MINUTE, 0);
+        today.set(java.util.Calendar.SECOND, 0); today.set(java.util.Calendar.MILLISECOND, 0);
+        if (time >= today.getTimeInMillis()) return "Сегодня";
+        today.add(java.util.Calendar.DAY_OF_YEAR, -1);
+        if (time >= today.getTimeInMillis()) return "Вчера";
+        return android.text.format.DateFormat.getMediumDateFormat(this).format(new Date(time));
+    }
+
     private void renderHistory(LinearLayout list) {
         list.removeAllViews();
+        TextView searches = label("История поиска                         ›", 16, PAPER, true);
+        searches.setPadding(dp(4), dp(14), dp(4), dp(18));
+        makeButton(searches, "История поиска", this::showSearchHistory);
+        list.addView(searches, linear(-1, -2));
         String query = historyQuery.trim().toLowerCase(Locale.ROOT);
-        String previousDay = "";
+        ArrayList<ArrayList<BrowserShelf.Visit>> groups = new ArrayList<>();
         for (BrowserShelf.Visit visit : shelf.visits()) {
             if (!(visit.title() + " " + visit.url()).toLowerCase(Locale.ROOT).contains(query)) continue;
-            String day = android.text.format.DateFormat.getMediumDateFormat(this).format(new Date(visit.time()));
-            if (!day.equals(previousDay)) {
-                previousDay = day;
-                addSpace(list, 8);
-                list.addView(label(day, 13, MUTED, true), linear(-1, -2));
-                addSpace(list, 8);
-            }
             String host = Uri.parse(visit.url()).getHost();
-            String title = visit.title().isEmpty() ? host : visit.title();
-            String time = android.text.format.DateFormat.getTimeFormat(this).format(new Date(visit.time()));
-            addLibraryRow(list, "globe", title, host + " · " + time, () -> openSite(visit.url(), true),
-                    "Удалить из истории " + title, () -> {
-                        shelf.removeVisit(visit);
-                        renderHistory(list);
-                    });
+            ArrayList<BrowserShelf.Visit> previous = groups.isEmpty() ? null : groups.get(groups.size() - 1);
+            if (previous == null || !host.equals(Uri.parse(previous.get(0).url()).getHost())
+                    || !historyDay(visit.time()).equals(historyDay(previous.get(0).time()))) {
+                previous = new ArrayList<>(); groups.add(previous);
+            }
+            previous.add(visit);
         }
-        if (list.getChildCount() == 0) {
-            list.addView(label(query.isEmpty() ? "Здесь появятся посещённые сайты" : "Совпадений нет",
-                    15, MUTED, false), linear(-1, -2));
+        String previousDay = "";
+        for (ArrayList<BrowserShelf.Visit> group : groups) {
+            BrowserShelf.Visit first = group.get(0);
+            String day = historyDay(first.time());
+            if (!day.equals(previousDay)) {
+                previousDay = day; addSpace(list, 16);
+                list.addView(label(day, 16, MUTED, true), linear(-1, 32));
+            }
+            String host = Uri.parse(first.url()).getHost();
+            String key = host + first.time();
+            boolean expanded = expandedHistory.contains(key);
+            String title = group.size() > 1 ? host : first.title().isEmpty() ? host : first.title();
+            String detail = group.size() > 1 ? "" : host;
+            String trailing = group.size() > 1 ? group.size() + (expanded ? " ▴" : " ▾")
+                    : android.text.format.DateFormat.getTimeFormat(this).format(new Date(first.time()));
+            addHistoryLine(list, title, detail, first.url(), trailing, () -> {
+                if (group.size() == 1) openSite(first.url(), true);
+                else { if (!expandedHistory.add(key)) expandedHistory.remove(key); renderHistory(list); }
+            }, () -> { for (BrowserShelf.Visit visit : group) shelf.removeVisit(visit); renderHistory(list); });
+            if (expanded) for (BrowserShelf.Visit visit : group) {
+                addHistoryLine(list, visit.title().isEmpty() ? host : visit.title(), host, visit.url(),
+                        android.text.format.DateFormat.getTimeFormat(this).format(new Date(visit.time())),
+                        () -> openSite(visit.url(), true), () -> { shelf.removeVisit(visit); renderHistory(list); });
+            }
         }
+        if (groups.isEmpty()) list.addView(label(query.isEmpty() ? "Здесь появятся посещённые сайты" : "Совпадений нет", 15, MUTED, false));
+    }
+
+    private void addHistoryLine(LinearLayout list, String title, String subtitle, String url, String trailing, Runnable action, Runnable remove) {
+        LinearLayout line = row();
+        line.setPadding(0, dp(6), 0, dp(6));
+        SiteIcon icon = new SiteIcon(this, url);
+        icon.setBackground(shape(theme.tile(), 22, 0));
+        line.addView(icon, linear(38, 38));
+        LinearLayout words = column(); words.setPadding(dp(12), 0, dp(8), 0);
+        TextView heading = label(title, 16, PAPER, true); heading.setSingleLine(); heading.setEllipsize(TextUtils.TruncateAt.END);
+        words.addView(heading);
+        if (!subtitle.isEmpty()) {
+            TextView detail = label(subtitle, 12, MUTED, false); detail.setSingleLine(); detail.setEllipsize(TextUtils.TruncateAt.END); words.addView(detail);
+        }
+        line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView time = label(trailing, 12, MUTED, false); line.addView(time, linear(-2, -2));
+        line.addView(iconButton("close", "Удалить запись", MUTED, remove), linear(36, 44));
+        makeButton(words, title, action); makeButton(icon, title, action); makeButton(time, trailing, action);
+        list.addView(line, linear(-1, 70));
+    }
+
+    private void showSearchHistory() {
+        LinearLayout panel = fullScreenPanel("История поиска", () -> showLibrary(false));
+        String previousDay = "";
+        for (BrowserShelf.Visit visit : shelf.searches()) {
+            String day = historyDay(visit.time());
+            if (!day.equals(previousDay)) { previousDay = day; addSpace(panel, 12); panel.addView(label(day, 16, MUTED, true), linear(-1, 32)); }
+            addHistoryLine(panel, visit.title(), Uri.parse(visit.url()).getHost(), visit.url(),
+                    android.text.format.DateFormat.getTimeFormat(this).format(new Date(visit.time())),
+                    () -> openSite(visit.url(), true), () -> { shelf.removeSearch(visit); showSearchHistory(); });
+        }
+        if (shelf.searches().isEmpty()) panel.addView(label("Здесь появятся поисковые запросы", 15, MUTED, false));
     }
 
     private void confirmHistoryClear() {
-        if (shelf.visits().isEmpty()) return;
+        if (shelf.visits().isEmpty() && shelf.searches().isEmpty()) return;
         new RamoraDialog(this, theme).setTitle("Очистить историю?")
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Очистить", (dialog, which) -> {
@@ -1419,7 +1518,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showAbout() {
-        new RamoraDialog(this, theme).setTitle("RAMora 1.0 · Бета 4")
+        new RamoraDialog(this, theme).setTitle("RAMora 1.0 · Бета 5")
                 .setMessage("Android-браузер на движке Mozilla GeckoView. Интерфейс, видеофон, заметки, настройки и выбор ИИ-сервисов разработаны для RAMora. Сервисы Google и ИИ открываются на официальных сайтах; вход выполняется в них.")
                 .setNegativeButton("Закрыть", null)
                 .setPositiveButton("Исходный код", (dialog, which) -> openSite("https://github.com/RipIDX/RAMora", true)).show();

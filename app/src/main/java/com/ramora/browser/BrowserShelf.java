@@ -59,7 +59,31 @@ final class BrowserShelf {
     }
 
     void clearVisits() {
-        preferences.edit().remove("visits").apply();
+        preferences.edit().remove("visits").remove("searches").apply();
+    }
+
+    List<Visit> searches() {
+        List<Visit> result = new ArrayList<>();
+        JSONArray entries = read("searches");
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject item = entries.optJSONObject(i);
+            if (item != null && BrowserEngine.isWebUrl(item.optString("url")))
+                result.add(new Visit(item.optString("url"), item.optString("title"), item.optLong("time")));
+        }
+        return result;
+    }
+
+    void search(String query, String url) {
+        List<Visit> entries = searches();
+        entries.add(0, new Visit(url, query, System.currentTimeMillis()));
+        saveSearches(entries.subList(0, Math.min(MAX_VISITS, entries.size())));
+    }
+
+    void removeSearch(Visit visit) { List<Visit> entries = searches(); entries.remove(visit); saveSearches(entries); }
+    private void saveSearches(List<Visit> visits) {
+        JSONArray entries = new JSONArray();
+        for (Visit visit : visits) entries.put(entry("url", visit.url(), "title", visit.title(), visit.time()));
+        preferences.edit().putString("searches", entries.toString()).apply();
     }
 
     List<Note> notes() {
