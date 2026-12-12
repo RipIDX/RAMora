@@ -1,0 +1,65 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <application
+        android:allowBackup="false"
+        android:icon="@drawable/ramora_icon"
+        android:label="RAMora"
+        android:supportsRtl="true"
+        android:theme="@style/RamoraTheme"
+        android:usesCleartextTraffic="true">
+        <activity android:name=".BrowserActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+            </intent-filter>
+        </activity>
+        <activity-alias android:name=".LauncherGreen"
+            android:targetActivity=".BrowserActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@drawable/ramora_icon">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherBlue"
+            android:targetActivity=".BrowserActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ramora_icon_blue">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherLavender"
+            android:targetActivity=".BrowserActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ramora_icon_lavender">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherAmber"
+            android:targetActivity=".BrowserActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ramora_icon_amber">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>
