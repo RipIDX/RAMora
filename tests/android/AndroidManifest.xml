@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ramora.browser.check">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="30" />
+    <application android:label="RAMora checks" />
+    <instrumentation android:name="com.ramora.check.TransferInstrumentation" android:targetPackage="com.ramora.browser" />
+</manifest>

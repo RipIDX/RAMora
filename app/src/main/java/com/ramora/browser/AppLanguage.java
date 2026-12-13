@@ -9,7 +9,7 @@ import org.json.JSONObject;
 final class AppLanguage {
     private static volatile String language = "ru";
     private static volatile JSONObject english = new JSONObject();
-    private static volatile java.util.Map<String, String> originals = java.util.Map.of();
+    private static volatile java.util.Map<String, String> originals = java.util.Collections.emptyMap();
     static String resolve(Context context) {
         String choice = context.getSharedPreferences("browser", Context.MODE_PRIVATE).getString("language", "auto");
         String sim = "";

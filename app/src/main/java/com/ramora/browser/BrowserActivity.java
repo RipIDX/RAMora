@@ -76,6 +76,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private static final int WEB_PICKER = 42;
     private static final int ICON_PICKER = 43;
     private static final int FONT_PICKER = 44;
+    private static final int EXPORT_TRANSFER = 612;
     private static final int MAX_TABS = 40;
 
     private record Provider(String name, String info, String mark, int color, String url) {}
@@ -97,6 +98,17 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     private SharedPreferences preferences;
     private BrowserEngine engine;
     private SiteAccounts siteAccounts;
+    private SitePermissions sitePermissions;
+    private TransferStore transferStore;
+    private LinearLayout transferList;
+    private String transferCategory, exportTransfer;
+    private boolean savingPdf;
+    private final Runnable refreshTransfers = new Runnable() {
+        @Override public void run() {
+            if (transferList == null || transferList.getParent() == null || overlay.getVisibility() != View.VISIBLE) return;
+            renderTransfers(); root.postDelayed(this, 1000);
+        }
+    };
     private BrowserShelf shelf;
     private BrowserAppearance appearance;
     private BrowserAppearance.Theme theme;
@@ -154,6 +166,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         super.onCreate(state);
         preferences = getSharedPreferences("browser", MODE_PRIVATE);
         appliedLanguage = AppLanguage.current();
+        if (state != null) exportTransfer = state.getString("exportTransfer");
         selectedAi = Math.max(0, Math.min(PROVIDERS.length - 1, preferences.getInt("selectedAi", 0)));
         selectedModel = preferences.getString("selectedModel", AppLanguage.text("Авто"));
         shelf = new BrowserShelf(getSharedPreferences("library", MODE_PRIVATE));
@@ -172,7 +185,9 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         cookieBehavior = preferences.getInt("cookieBehavior", CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS);
         restoreTabs();
         siteAccounts = new SiteAccounts(getApplicationContext());
-        engine = new BrowserEngine(this, this, new BrowserPrompts(), siteAccounts, cookieBehavior);
+        sitePermissions = new SitePermissions(this, theme);
+        transferStore = new TransferStore(this);
+        engine = new BrowserEngine(this, this, new BrowserPrompts(), siteAccounts, cookieBehavior, sitePermissions);
         engine.pageFonts().setSystemTypeface(new TextView(this).getTypeface());
         buildInterface();
         video.setCrop(preferences.getFloat("videoX", 0), preferences.getFloat("videoY", 0), preferences.getFloat("videoZoom", 1));
@@ -189,6 +204,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         super.onSaveInstanceState(state);
         state.putBoolean("reopenCustomization", reopenCustomization);
         state.putBoolean("reopenLanguage", reopenLanguage);
+        state.putString("exportTransfer", exportTransfer);
     }
 
     @Override
@@ -199,6 +215,8 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void handleIntent(Intent intent) {
+        if ("com.ramora.OFFLINE".equals(intent.getAction())) { showTransfers("offline"); return; }
+        if ("com.ramora.DOWNLOADS".equals(intent.getAction())) { showTransfers("download"); return; }
         if ("com.ramora.NOTES".equals(intent.getAction())) { showLibrary(true); return; }
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && BrowserEngine.isWebUrl(intent.getDataString())) {
             openSite(intent.getDataString(), true);
@@ -379,8 +397,10 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
                 connection.setConnectTimeout(3500);
                 connection.setReadTimeout(3500);
                 String data;
-                try (java.io.InputStream stream = connection.getInputStream()) {
-                    data = new String(stream.readNBytes(8192), StandardCharsets.UTF_8);
+                try (java.io.InputStream stream = connection.getInputStream(); java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream()) {
+                    byte[] buffer = new byte[1024]; int count;
+                    while (bytes.size() < 8192 && (count = stream.read(buffer, 0, Math.min(buffer.length, 8192 - bytes.size()))) != -1) bytes.write(buffer, 0, count);
+                    data = bytes.toString("UTF-8");
                 } finally { connection.disconnect(); }
                 JSONArray matches = new JSONArray(data).getJSONArray(1);
                 runOnUiThread(() -> {
@@ -398,6 +418,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(requestCode, permissions, grants);
+        if (requestCode == SitePermissions.REQUEST && sitePermissions != null) { sitePermissions.onResult(); return; }
         if (requestCode == 88 && weather != null) {
             if (checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) weather.refresh();
             else weather.setText(AppLanguage.text("Погода · геолокация не разрешена"));
@@ -1514,7 +1535,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void showAbout() {
-        new RamoraDialog(this, theme).setTitle(AppLanguage.text("RAMora 1.0 · Финальная версия"))
+        new RamoraDialog(this, theme).setTitle("RAMora 1.1")
                 .setMessage(AppLanguage.text("Android-браузер на движке Mozilla GeckoView. Интерфейс, видеофон, заметки, настройки и выбор ИИ-сервисов разработаны для RAMora. Сервисы Google и ИИ открываются на официальных сайтах; вход выполняется в них."))
                 .setNegativeButton(AppLanguage.text("Закрыть"), null)
                 .setPositiveButton(AppLanguage.text("Исходный код"), (dialog, which) -> openSite("https://github.com/RipIDX/RAMora", true)).show();
@@ -2066,6 +2087,7 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     }
 
     private void closeOverlay() {
+        root.removeCallbacks(refreshTransfers); transferList = null;
         overlayBack = null;
         if (overlay.getVisibility() != View.VISIBLE) return;
         overlay.animate().cancel();
@@ -2090,11 +2112,145 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
         addSpace(section, 8);
     }
 
+    @Override public void download(BrowserEngine.Tab tab, org.mozilla.geckoview.WebResponse response) {
+        if (response.body == null) { toast(AppLanguage.text("Этот файл нельзя сохранить из ответа сайта")); return; }
+        if (!resumed || isFinishing()) { try { response.body.close(); } catch (IOException ignored) {} return; }
+        String mime = TransferFiles.mime(responseHeader(response, "Content-Type"));
+        String name = android.webkit.URLUtil.guessFileName(response.uri, responseHeader(response, "Content-Disposition"), mime);
+        EditText field = address(AppLanguage.text("Имя файла"), 16); field.setText(TransferFiles.safeName(name));
+        LinearLayout form = column(); form.setPadding(dp(20), dp(10), dp(20), 0); form.addView(field, linear(-1, 54));
+        form.addView(label(AppLanguage.text("Файл сохранится на устройстве, в том числе из приватной вкладки. Его можно экспортировать в выбранную папку."), 13, MUTED, false));
+        java.util.concurrent.atomic.AtomicBoolean handedOff = new java.util.concurrent.atomic.AtomicBoolean();
+        AlertDialog dialog = new RamoraDialog(this, theme).setTitle(AppLanguage.text("Скачать файл")).setView(form)
+                .setNegativeButton(AppLanguage.text("Отмена"), null).setPositiveButton(AppLanguage.text("Скачать"), (choice, which) -> {
+                    handedOff.set(true); response.setReadTimeoutMillis(30000);
+                    long total = -1;
+                    String encoding = responseHeader(response, "Content-Encoding");
+                    if (encoding.isEmpty() || encoding.equalsIgnoreCase("identity")) try { total = Long.parseLong(responseHeader(response, "Content-Length")); } catch (Exception ignored) {}
+                    TransferService.start(this, response.body, field.getText().toString(), mime, "download", total);
+                    showTransfers("download");
+                }).create();
+        dialog.setOnDismissListener(ignored -> { if (!handedOff.get()) try { response.body.close(); } catch (IOException ignoredError) {} });
+        dialog.show();
+    }
+
+    private static String responseHeader(org.mozilla.geckoview.WebResponse response, String key) {
+        for (java.util.Map.Entry<String, String> entry : response.headers.entrySet()) if (entry.getKey().equalsIgnoreCase(key)) return entry.getValue();
+        return "";
+    }
+
+    private void showTransfers(String category) {
+        LinearLayout panel = fullScreenPanel(AppLanguage.text(category.equals("offline") ? "Офлайн-страницы" : "Загрузки"), this::closeOverlay);
+        transferCategory = category;
+        panel.addView(label(AppLanguage.text(category.equals("offline") ? "Офлайн-копии сохраняются как PDF. Формы, видео и действия сайта в копии не работают." : "Файлы хранятся внутри RAMora. Экспортируйте нужные файлы в папку, чтобы сохранить их независимо от приложения."), 13, MUTED, false));
+        if (category.equals("offline")) addAction(panel, "plus", AppLanguage.text("Сохранить текущую страницу (PDF)"), this::saveOfflinePage);
+        transferList = column(); panel.addView(transferList, linear(-1, -2));
+        renderTransfers(); root.postDelayed(refreshTransfers, 1000);
+    }
+
+    private void renderTransfers() {
+        if (transferList == null) return;
+        transferList.removeAllViews(); int shown = 0;
+        for (TransferStore.Entry entry : transferStore.entries()) {
+            if (!entry.category().equals(transferCategory)) continue;
+            shown++;
+            LinearLayout card = column(); card.setPadding(dp(12), dp(12), dp(12), dp(12));
+            card.setBackground(shape(theme.tile(), 16, theme.stroke()));
+            TextView name = label(entry.name(), 16, PAPER, true); name.setMaxLines(2); card.addView(name);
+            String state = AppLanguage.text(switch (entry.status()) {
+                case "running" -> "Загружается"; case "complete" -> "Сохранено"; case "cancelled" -> "Отменено";
+                case "interrupted" -> "Прервано перезапуском приложения"; default -> "Ошибка загрузки";
+            });
+            card.addView(label(state + " · " + android.text.format.Formatter.formatShortFileSize(this, entry.bytes()), 13, MUTED, false));
+            if (!entry.error().isEmpty()) card.addView(label(AppLanguage.text(entry.error()), 12, MUTED, false));
+            if (entry.status().equals("running")) {
+                ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                progress.setIndeterminate(entry.total() <= 0);
+                if (entry.total() > 0) progress.setProgress((int) Math.min(100, (entry.bytes() * 100.0) / entry.total()));
+                card.addView(progress, linear(-1, 8));
+                addAction(card, "close", AppLanguage.text("Отменить загрузку"), () -> TransferService.cancel(entry.id()));
+            } else {
+                if (entry.status().equals("complete")) {
+                    addAction(card, "globe", AppLanguage.text("Открыть"), () -> openTransfer(entry));
+                    addAction(card, "copy", AppLanguage.text("Экспортировать в папку"), () -> {
+                        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(entry.mime()).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, entry.name());
+                        exportTransfer = entry.id();
+                        try { startActivityForResult(intent, EXPORT_TRANSFER); } catch (ActivityNotFoundException error) { exportTransfer = null; toast(AppLanguage.text("На устройстве нет приложения для выбора файлов")); }
+                    });
+                }
+                addAction(card, "trash", AppLanguage.text("Удалить файл"), () -> new RamoraDialog(this, theme).setTitle(AppLanguage.text("Удалить файл с устройства?"))
+                        .setMessage(entry.name()).setNegativeButton(AppLanguage.text("Отмена"), null)
+                        .setPositiveButton(AppLanguage.text("Удалить"), (dialog, which) -> { transferStore.delete(entry.id()); renderTransfers(); }).show());
+            }
+            transferList.addView(card, linear(-1, -2)); addSpace(transferList, 8);
+        }
+        if (shown == 0) transferList.addView(label(AppLanguage.text("Сохранённых файлов пока нет"), 15, MUTED, false));
+    }
+
+    private void openTransfer(TransferStore.Entry entry) {
+        if (entry.category().equals("offline")) { startActivity(new Intent(this, OfflineViewerActivity.class).putExtra("id", entry.id())); return; }
+        Uri uri = Uri.parse("content://" + getPackageName() + ".files/" + entry.id());
+        Intent intent = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, entry.mime()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        intent.setClipData(ClipData.newRawUri("download", uri));
+        try { startActivity(intent); } catch (ActivityNotFoundException error) { toast(AppLanguage.text("Нет приложения для этого формата. Экспортируйте файл в папку.")); }
+    }
+
+    private void exportTransfer(String id, Uri destination) {
+        new Thread(() -> {
+            try (java.io.InputStream input = new java.io.FileInputStream(transferStore.file(id, false)); java.io.OutputStream output = getContentResolver().openOutputStream(destination, "w")) {
+                if (output == null) throw new IOException();
+                byte[] buffer = new byte[32768]; int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                runOnUiThread(() -> toast(AppLanguage.text("Файл экспортирован")));
+            } catch (Exception error) { runOnUiThread(() -> toast(AppLanguage.text("Не удалось экспортировать файл"))); }
+        }, "RAMora export").start();
+    }
+
+    private void saveOfflinePage() {
+        BrowserEngine.Tab tab = current;
+        if (savingPdf || tab == null || tab.session == null || tab.progress < 100) { toast(AppLanguage.text("Дождитесь загрузки страницы")); return; }
+        new RamoraDialog(this, theme).setTitle(AppLanguage.text("Сохранить офлайн-копию?"))
+                .setMessage(AppLanguage.text("PDF сохранится на устройстве, в том числе из приватной вкладки. Он не будет интерактивной копией сайта."))
+                .setNegativeButton(AppLanguage.text("Отмена"), null).setPositiveButton(AppLanguage.text("Сохранить"), (dialog, which) -> {
+                    if (savingPdf || tab.session == null) return;
+                    savingPdf = true;
+                    toast(AppLanguage.text("Создаём PDF-копию…"));
+                    String title = tab.title.isEmpty() ? "page" : tab.title;
+                    tab.session.saveAsPdf().accept(input -> {
+                        savingPdf = false;
+                        if (input == null) { toast(AppLanguage.text("Не удалось сохранить PDF")); return; }
+                        TransferService.start(this, input, title + ".pdf", "application/pdf", "offline", -1);
+                        if (resumed) showTransfers("offline");
+                    }, error -> { savingPdf = false; toast(AppLanguage.text("Не удалось сохранить PDF")); });
+                }).show();
+    }
+
+    private void showSitePermissions() {
+        BrowserEngine.Tab tab = current;
+        if (tab == null) return;
+        String origin = SitePermissions.origin(tab.url);
+        if (origin.isEmpty()) { toast(AppLanguage.text("Разрешения доступны только для HTTP/HTTPS-сайтов")); return; }
+        LinearLayout panel = fullScreenPanel(AppLanguage.text("Разрешения этого сайта"), this::closeOverlay);
+        panel.addView(label(origin, 17, theme.accent(), true));
+        panel.addView(label(AppLanguage.text("Разрешение сайта не заменяет системное разрешение Android. Изменения перезагружают страницу и останавливают её камеру и микрофон."), 13, MUTED, false));
+        if (tab.privateMode) panel.addView(label(AppLanguage.text("Выбор для приватного режима не записывается на диск."), 13, MUTED, false));
+        String[] choices = {AppLanguage.text("Спрашивать"), AppLanguage.text("Разрешить"), AppLanguage.text("Блокировать")};
+        for (String type : SitePermissions.TYPES) addAction(panel, "shield", SitePermissions.title(type) + " · " + choices[sitePermissions.get(origin, type, tab.privateMode)], () ->
+                new RamoraDialog(this, theme).setTitle(SitePermissions.title(type)).setSingleChoiceItems(choices, sitePermissions.get(origin, type, tab.privateMode), (dialog, choice) -> {
+                    sitePermissions.set(origin, type, choice, tab.privateMode); dialog.dismiss();
+                    engine.updateSitePermission(tab, origin, type, choice).accept(ignored -> showSitePermissions(), error -> toast(AppLanguage.text("Не удалось обновить разрешение")));
+                }).setNegativeButton(AppLanguage.text("Отмена"), null).show());
+        addAction(panel, "tools", AppLanguage.text("Разрешения RAMora в Android"), () -> startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
+    }
+
     private void showPageMenu() {
         PopupMenu menu = new PopupMenu(this, toolbar.getChildAt(toolbar.getChildCount() - 1));
         menu.getMenu().add(0, 1, 0, AppLanguage.text("Вперёд")).setEnabled(current != null && current.canGoForward);
         menu.getMenu().add(0, 2, 1, AppLanguage.text("Поделиться ссылкой"));
         menu.getMenu().add(0, 4, 2, AppLanguage.text("Запомнить вход на сайте"));
+        menu.getMenu().add(0, 5, 3, AppLanguage.text("Загрузки"));
+        menu.getMenu().add(0, 6, 4, AppLanguage.text("Разрешения этого сайта"));
+        menu.getMenu().add(0, 7, 5, AppLanguage.text("Офлайн-страницы"));
         if (current != null && current.provider >= 0) {
             menu.getMenu().add(0, 3, 2, AppLanguage.text("Открыть как обычную вкладку"));
         }
@@ -2111,6 +2267,9 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
                 }
                 case 3 -> openSite(current.url, true);
                 case 4 -> rememberCurrentSite();
+                case 5 -> showTransfers("download");
+                case 6 -> showSitePermissions();
+                case 7 -> showTransfers("offline");
                 default -> { return false; }
             }
             return true;
@@ -2223,6 +2382,8 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
 
     @Override
     protected void onDestroy() {
+        root.removeCallbacks(refreshTransfers);
+        if (sitePermissions != null) sitePermissions.close();
         unregisterReceiver(powerChanges);
         unregisterReceiver(simChanges);
         video.dispose();
@@ -2282,6 +2443,11 @@ public final class BrowserActivity extends Activity implements BrowserEngine.Lis
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == EXPORT_TRANSFER) {
+            String id = exportTransfer; exportTransfer = null;
+            if (result == RESULT_OK && data != null && data.getData() != null && id != null) exportTransfer(id, data.getData());
+            return;
+        }
         if (request == FONT_PICKER && result == RESULT_OK && data != null && data.getData() != null) {
             engine.pageFonts().importFont(data.getData()).accept(ignored -> {
                 if (!isFinishing() && !isDestroyed()) setPageFont(BrowserPageFonts.IMPORTED);

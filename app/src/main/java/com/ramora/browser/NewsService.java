@@ -61,7 +61,7 @@ final class NewsService {
         Map<Source, Feed> result = new LinkedHashMap<>();
         for (Map.Entry<Source, Future<Feed>> entry : requests.entrySet()) {
             try { result.put(entry.getKey(), entry.getValue().get(15, TimeUnit.SECONDS)); }
-            catch (Exception error) { entry.getValue().cancel(true); result.put(entry.getKey(), new Feed(List.of(), AppLanguage.text("Ошибка: ") + error.getClass().getSimpleName())); }
+            catch (Exception error) { entry.getValue().cancel(true); result.put(entry.getKey(), new Feed(Collections.emptyList(), AppLanguage.text("Ошибка: ") + error.getClass().getSimpleName())); }
         }
         return result;
     }

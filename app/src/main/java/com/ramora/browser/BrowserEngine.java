@@ -24,6 +24,7 @@ final class BrowserEngine {
         void openPopup(Tab parent, String location);
         void fullScreen(boolean enabled);
         void error(Tab tab, String message);
+        void download(Tab tab, org.mozilla.geckoview.WebResponse response);
     }
 
     static final class Tab {
@@ -53,18 +54,31 @@ final class BrowserEngine {
     private final Listener listener;
     private final GeckoSession.PromptDelegate prompts;
     private final SiteAccounts siteAccounts;
+    private final SitePermissions sitePermissions;
     private int cookieBehavior;
     private GeckoView view;
     private Tab current;
     private int fontRevision;
 
     BrowserEngine(Context context, Listener listener, GeckoSession.PromptDelegate prompts,
-            SiteAccounts siteAccounts, int cookieBehavior) {
+            SiteAccounts siteAccounts, int cookieBehavior, SitePermissions sitePermissions) {
         this.context = context;
         this.listener = listener;
         this.prompts = prompts;
         this.siteAccounts = siteAccounts;
         this.cookieBehavior = cookieBehavior;
+        this.sitePermissions = sitePermissions;
+    }
+
+    GeckoResult<Void> updateSitePermission(Tab tab, String origin, String type, int value) {
+        StorageController storage = runtime().getStorageController();
+        return storage.getPermissions(origin, tab.privateMode).accept(permissions -> {
+            for (GeckoSession.PermissionDelegate.ContentPermission permission : permissions)
+                if (type.equals(SitePermissions.contentType(permission.permission)))
+                    storage.setPermission(permission, value == SitePermissions.ALLOW ? GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                            : value == SitePermissions.BLOCK ? GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY : GeckoSession.PermissionDelegate.ContentPermission.VALUE_PROMPT);
+            if (tab.session != null) tab.session.reload();
+        });
     }
 
     void setCookieBehavior(int behavior) {
@@ -139,7 +153,7 @@ final class BrowserEngine {
         int mode = context.getSharedPreferences("browser", Context.MODE_PRIVATE)
                 .getInt(BrowserPageFonts.MODE_KEY, BrowserPageFonts.SITE);
         if (fontsReady == null) action.run();
-        else fontsReady.accept(ignored -> action.run());
+        else fontsReady.accept(ignored -> action.run(), error -> action.run());
     }
 
     void hide(boolean economy) {
@@ -198,6 +212,7 @@ final class BrowserEngine {
                 .useTrackingProtection(true)
                 .build());
         tab.session = session;
+        session.setPermissionDelegate(sitePermissions.delegate(tab));
         session.setPromptDelegate(prompts);
         session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
             @Override
@@ -275,6 +290,10 @@ final class BrowserEngine {
             }
         });
         session.setContentDelegate(new GeckoSession.ContentDelegate() {
+            @Override public void onExternalResponse(GeckoSession source, org.mozilla.geckoview.WebResponse response) {
+                if (current == tab && tab.session == source) listener.download(tab, response);
+                else if (response.body != null) try { response.body.close(); } catch (java.io.IOException ignored) {}
+            }
             @Override
             public void onTitleChange(GeckoSession source, String title) {
                 if (tab.session != source || TextUtils.isEmpty(title)) return;
